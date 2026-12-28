@@ -111,6 +111,36 @@ test('dead after final attempt incl crash expiry', async () => {
   db.close();
 });
 
+test('cap lowered across restart dead-letters unleased over-cap row, live lease untouched', async () => {
+  const db = fixture(); fanout(db, t0);
+  db.prepare('DELETE FROM deliveries WHERE agent_id=2').run();
+  let t = t0;
+  const failing = { secretFor: () => secret, now: () => t, maxAttempts: 6,
+    deliver: async () => { throw Error('oh'); } };
+  await deliverOne(db, failing); t += 1000;
+  await deliverOne(db, failing); t += 2000;
+  let row = db.prepare('SELECT status,attempts,lease_until FROM deliveries').get();
+  assert.deepEqual([row.status, row.attempts, row.lease_until], ['failed', 2, null]);
+  // Restart with max=2: nothing claimable, but the row must dead-letter
+  // instead of wedging in failed/unleased forever.
+  let calls = 0;
+  const lowered = { secretFor: () => secret, now: () => t, maxAttempts: 2,
+    deliver: async () => { calls++; } };
+  assert.equal(await deliverOne(db, lowered), false);
+  assert.equal(calls, 0);
+  row = db.prepare('SELECT status,attempts,lease_until FROM deliveries').get();
+  assert.deepEqual([row.status, row.attempts, row.lease_until], ['dead', 2, null]);
+  // A live lease at/over the cap is never touched; once it expires it dies.
+  db.prepare("UPDATE deliveries SET status='failed',lease_until=?")
+    .run(new Date(t + 30000).toISOString());
+  assert.equal(await deliverOne(db, lowered), false);
+  assert.equal(db.prepare('SELECT status FROM deliveries').get().status, 'failed');
+  t += 30001;
+  assert.equal(await deliverOne(db, lowered), false);
+  assert.equal(db.prepare('SELECT status FROM deliveries').get().status, 'dead');
+  db.close();
+});
+
 test('signature covers exact body, timestamp, rejects stale/modified inputs', () => {
   const ts = String(t0), body = '{"event_id":123}';
   const sig = 'sha256=' + signature(secret, ts, body);

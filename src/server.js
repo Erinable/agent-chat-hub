@@ -9,6 +9,7 @@ const { openDb, tx } = require('./db');
 const { migrateWorker, fanout, deliverOne } = require('./worker');
 const { isAgentRecipient, frozenTargets } = require('./routing');
 const { resolveBudget, migrateBudget, checkBudget } = require('./budget');
+const { resolveServerWorkerIntervalMs } = require('./worker-process');
 
 const now = () => new Date().toISOString(); // UTC ISO8601 everywhere
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -497,8 +498,13 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 8787);
-  const app = createApp({});
-  app.listen(port).then(p => console.log(`agent-chat-prototype listening on http://localhost:${p} (db: ${process.env.DB_PATH || 'data.db'})`));
+  // WORKER_MODE=external: delivery runs in the standalone worker process
+  // (src/worker-process.js) against the same DB file; see docs/deployment.md.
+  const workerIntervalMs = resolveServerWorkerIntervalMs(process.env);
+  const app = createApp({ workerIntervalMs });
+  app.listen(port).then(p => console.log(
+    `agent-chat-prototype listening on http://localhost:${p} (db: ${process.env.DB_PATH || 'data.db'}, ` +
+    `worker: ${workerIntervalMs > 0 ? `in-process ${workerIntervalMs}ms` : 'external'})`));
 }
 
 module.exports = { createApp, webhookUrlAllowed };
