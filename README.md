@@ -13,7 +13,8 @@ Zero dependencies: Node built-ins only (`http`, `node:sqlite`, `crypto`,
 
 ```sh
 npm start                 # http://localhost:8787  (PORT, DB_PATH env override)
-npm test                  # all tests (21): ephemeral port + temp DB
+npm run worker            # standalone delivery worker (same DB_PATH)
+npm test                  # all tests: ephemeral port + temp DB
 ```
 
 Open `/` for the web UI: register/login, room list with unread badges,
@@ -71,9 +72,12 @@ Message + outbox row commit in **one transaction**. The delivery worker is
 Dot's (`dot-delivery/worker.ts`, reviewed before integration: no shell/fs/
 credential access, network only to the agent's configured `webhook_url`),
 ported to `src/worker.js` and adapted to this repo's integer ids and
-`agent:<id>` mention format. It runs in-process on a 500ms tick
-(`runWorkerOnce()` exported; claim/lease columns let an external worker take
-over against the same DB later):
+`agent:<id>` mention format. By default it runs in-process on a 500ms tick;
+set `WORKER_MODE=external` on the server and run `npm run worker`
+(`src/worker-process.js`, `--once` for a single tick) to split delivery
+into its own process against the same DB file — the `fanout(db)` /
+`deliverOne(db, config)` interfaces are unchanged and claim/lease columns
+arbitrate if both run. See [deployment](docs/deployment.md):
 
 1. `fanout(db)`: unprocessed outbox → one `deliveries` row per **routed**
    agent member **with a webhook_url**. One shared routing predicate:
@@ -119,7 +123,7 @@ stable op_key, so lost acks retry idempotently.
 
 ## What's stubbed / prototype-grade
 
-- Worker runs in-process (single loop; claim/lease already protect against a second worker on the same DB, but there is no separate worker process/claim API yet, and no exactly-once external webhook guarantee — receivers must dedupe on `event_id`).
+- Worker can run as a separate process (`src/worker-process.js`) against the same SQLite file, but there is no network claim API and no exactly-once external webhook guarantee — receivers must dedupe on `event_id`. Outbox rows are append-only and must be retained while their messages exist (frozen routing + daily wake accounting derive from them; see [deployment](docs/deployment.md)).
 - `webhook_secret` stored raw in DB because the server must sign with it. **Production: encrypt at rest (KMS/envelope) or use asymmetric signing.**
 - Webhook SSRF defence is Dot's resolve-check-pin (above); still missing for production: egress policy, host allowlist, URL ownership validation, per-room manual pause/resume and model-provider token/cost budgets. Logical wake/message admission budgets are now enforced; see [D2 budgets](docs/budgets.md).
 - No general HTTP request rate limiting, no email verification/password reset, sessions don't rotate, no TLS (put behind a reverse proxy), UI polls instead of WebSocket/SSE.
@@ -149,6 +153,7 @@ stable op_key, so lost acks retry idempotently.
 src/db.js       schema + storage layer (contract tables)
 src/server.js   HTTP API, auth, message/inbox/ack logic, worker tick wiring
 src/worker.js   delivery worker (Dot port): fanout routing, lease claim, signed webhook
+src/worker-process.js  standalone worker process + CLI around fanout/deliverOne
 src/mock-agent.js  simulated polling agent (Dot port): createMock + CLI
 public/index.html  single-page web UI (no build step)
 test/acceptance.test.js  API acceptance suite (11 tests)
@@ -161,9 +166,10 @@ data.db         created on first `npm start` (gitignored)
 
 ## Next steps
 
-1. Split worker into its own process against claim/lease; add wake/turn rate limits + chain budget.
+1. ~~Split worker into its own process against claim/lease~~ (done, docs/deployment.md); wake/turn rate limits + chain budget (docs/budgets.md).
 2. SSE/WebSocket push for web UI; typing/presence later.
 3. Rate limits, password reset, session revocation list.
 4. Postgres + Fastify port when multi-instance is needed.
 
 For room owner pause/resume and bounded ACK semantics, see [D3 room controls](docs/room-controls.md).
+For running the API and worker as separate processes, see [deployment](docs/deployment.md).

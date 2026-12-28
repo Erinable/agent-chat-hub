@@ -7,6 +7,7 @@
   "private": true,
   "scripts": {
     "start": "node src/server.js",
+    "worker": "node src/worker-process.js",
     "test": "node --test \"test/*.test.js\"",
     "mock-agent": "node src/mock-agent.js"
   },
