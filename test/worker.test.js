@@ -10,6 +10,8 @@ const { migrateWorker, fanout, deliverOne, signature, verifySignature,
 function fixture() {
   const db = new DatabaseSync(':memory:');
   db.exec(`
+  CREATE TABLE rooms(id INTEGER PRIMARY KEY,paused_at TEXT);
+  INSERT INTO rooms VALUES(1,NULL);
   CREATE TABLE agents(id INTEGER PRIMARY KEY,owner_id INTEGER,webhook_url TEXT,revoked_at TEXT);
   CREATE TABLE members(room_id INTEGER,member_type TEXT,member_id INTEGER);
   CREATE TABLE messages(room_id INTEGER,seq INTEGER,author_type TEXT,author_id INTEGER,reply_to_seq INTEGER,mentions TEXT,PRIMARY KEY(room_id,seq));

@@ -81,7 +81,8 @@ function claim(db, now, leaseMs, max) {
     const row = db.prepare(
       `SELECT d.id,d.outbox_id,d.agent_id,d.attempts,o.room_id,o.message_seq,a.webhook_url,a.revoked_at
        FROM deliveries d JOIN outbox o ON o.id=d.outbox_id JOIN agents a ON a.id=d.agent_id
-       WHERE d.status IN ('pending','failed') AND d.attempts<?
+       JOIN rooms r ON r.id=o.room_id
+       WHERE r.paused_at IS NULL AND d.status IN ('pending','failed') AND d.attempts<?
          AND (d.next_retry_at IS NULL OR d.next_retry_at<=?)
          AND (d.lease_until IS NULL OR d.lease_until<=?)
        ORDER BY d.next_retry_at,d.created_at,d.id LIMIT 1`
@@ -125,6 +126,15 @@ async function deliverOne(db, c) {
     const secret = await c.secretFor(d.agent_id);
     if (!secret || secret.length < 32) {
       finish(db, d, 'dead', now(), 'webhook signing key missing', now());
+      return true;
+    }
+    // Pause can race with a claimed lease while the secret is being read.
+    // Release without burning an attempt if the owner paused before dispatch.
+    // A callback already in flight cannot be recalled.
+    const paused = db.prepare('SELECT paused_at FROM rooms WHERE id=?').get(d.room_id)?.paused_at;
+    if (paused) {
+      db.prepare(`UPDATE deliveries SET attempts=attempts-1,claim_token=NULL,lease_until=NULL,updated_at=?
+        WHERE id=? AND claim_token=?`).run(iso(now()),d.id,d.claim_token);
       return true;
     }
     const deliver = c.deliver ?? (c.allowPrivateWebhooks ? sendWebhookDev : sendWebhook);

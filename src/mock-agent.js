@@ -43,10 +43,12 @@ function createMock(c, fetcher = fetch) {
       const inbox = await api('/api/inbox');
       let replies = 0;
       for (const room of inbox.rooms) {
+        if (room.paused_at) continue;
         let ack = room.last_acked_seq;
         const prefix = '/api/rooms/' + encodeURIComponent(room.room_id);
         while (ack < room.last_seq) {
-          const { messages } = await api(prefix + '/messages?after=' + ack + '&limit=50');
+          const { messages, paused_at } = await api(prefix + '/messages?after=' + ack + '&limit=50');
+          if (paused_at) break;
           if (!messages.length) throw Error('inbox reports unread but read returned no messages');
           for (const m of messages) {
             if (m.seq <= ack) continue;

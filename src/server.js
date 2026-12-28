@@ -160,6 +160,8 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
         if (existing.room_id !== room.id) return { conflict: true };
         return { message: existing, deduplicated: true };
       }
+      if (p.type === 'agent' && q('SELECT paused_at FROM rooms WHERE id=?', room.id).paused_at)
+        return { paused: true };
       if (replyTo !== null && !q('SELECT 1 AS x FROM messages WHERE room_id=? AND seq=?', room.id, replyTo)) {
         return { error: 'reply_to seq not found in room' };
       }
@@ -186,6 +188,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
           JSON.stringify({ room_id: room.id, message_seq: seq, message_id: Number(info.lastInsertRowid), target_agent_ids: targetAgentIds }), timestamp);
       return { message: q('SELECT * FROM messages WHERE id=?', Number(info.lastInsertRowid)), deduplicated: false };
     });
+    if (result.paused) return { status:409, json:{ code:'room_paused', error:'Room paused by owner; wait for resume.' } };
     if (result.conflict) return { status:409, json:{ error:'op_key already used in another room' } };
     if (result.denied) return { status:429, json:result.denied };
     if (result.error) return { status: 400, json: { error: result.error } };
@@ -349,13 +352,24 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
         }) });
       }
 
-      const roomM = /^\/api\/rooms\/(\d+)(\/(members|messages|ack))?$/.exec(url.pathname);
+      const roomM = /^\/api\/rooms\/(\d+)(\/(members|messages|ack|pause))?$/.exec(url.pathname);
       if (roomM) {
         const room = q('SELECT * FROM rooms WHERE id=?', Number(roomM[1]));
         if (!room) return send(res, 404, { error: 'room not found' });
         if (!isMember(room.id, p)) return send(res, 403, { error: 'not a room member' });
         const sub = roomM[3];
 
+        if (sub === 'pause' && req.method === 'POST') {
+          if (p.type !== 'human' || p.id !== room.created_by)
+            return send(res, 403, { error: 'only the room owner may pause or resume' });
+          if (typeof body.paused !== 'boolean') return send(res, 400, { error: 'paused (boolean) required' });
+          const pausedAt = tx(db, () => {
+            run('UPDATE rooms SET paused_at=CASE WHEN ? THEN COALESCE(paused_at,?) ELSE NULL END WHERE id=?',
+                body.paused ? 1 : 0, now(), room.id);
+            return q('SELECT paused_at FROM rooms WHERE id=?', room.id).paused_at;
+          });
+          return send(res, 200, { room_id:room.id, paused:pausedAt !== null, paused_at:pausedAt });
+        }
         if (sub === 'members' && req.method === 'GET') {
           const members = qa('SELECT * FROM members WHERE room_id=? ORDER BY joined_at', room.id)
             .map(m => ({ room_id: m.room_id, member_type: m.member_type, member_id: m.member_id,
@@ -409,17 +423,22 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
           }
           const cur = ensureCursor(room.id, p);
           return send(res, 200, { messages: rows.map(r => serializeMessage(r, room, p)),
-                                  last_seq: lastSeq, last_read_seq: cur.last_read_seq,
+                                  last_seq: lastSeq, paused_at: room.paused_at, last_read_seq: cur.last_read_seq,
                                   last_acked_seq: cur.last_acked_seq });
         }
         if (sub === 'ack' && req.method === 'POST') {
           const seq = body.seq;
-          if (!Number.isInteger(seq) || seq < 0) return send(res, 400, { error: 'seq (integer) required' });
-          ensureCursor(room.id, p);
-          run(`UPDATE read_cursors SET last_acked_seq=MAX(last_acked_seq,?)
-               WHERE room_id=? AND member_type=? AND member_id=?`, seq, room.id, p.type, p.id);
-          const cur = ensureCursor(room.id, p);
-          return send(res, 200, { last_acked_seq: cur.last_acked_seq, last_read_seq: cur.last_read_seq });
+          if (!Number.isSafeInteger(seq) || seq < 0) return send(res, 400, { error: 'seq (nonnegative safe integer) required' });
+          const result = tx(db, () => {
+            const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
+            if (seq > lastSeq) return { error: 'ack seq exceeds room last_seq', code: 'ack_ahead', last_seq:lastSeq };
+            ensureCursor(room.id, p);
+            run(`UPDATE read_cursors SET last_acked_seq=MAX(last_acked_seq,?)
+                 WHERE room_id=? AND member_type=? AND member_id=?`, seq, room.id, p.type, p.id);
+            const cur = ensureCursor(room.id, p);
+            return { last_acked_seq: cur.last_acked_seq, last_read_seq: cur.last_read_seq };
+          });
+          return send(res, result.error ? 409 : 200, result);
         }
       }
 
@@ -447,10 +466,10 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
             else if (p.type === 'agent' && msg.author_type === 'human' && msg.author_id === p.owner_id) fromOwner++;
           }
           const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
-          const pendingForMe = p.type === 'agent' ? qa(
+          const pendingForMe = p.type === 'agent' ? (room.paused_at ? 0 : qa(
             'SELECT * FROM messages WHERE room_id=? AND seq>? ORDER BY seq',
-            room.id, cur.last_acked_seq).filter(row => addressedToAgent(row,p)).length : undefined;
-          return { room_id: room.id, name: room.name, unread: unreadRows.length,
+            room.id, cur.last_acked_seq).filter(row => addressedToAgent(row,p)).length) : undefined;
+          return { room_id: room.id, name: room.name, unread: unreadRows.length, paused_at:room.paused_at,
                    ...(pendingForMe === undefined ? {} : { pending_for_me: pendingForMe }),
                    mentions_you: mentions, replies_to_you: replies, from_owner: fromOwner,
                    last_seq: lastSeq, last_read_seq: cur.last_read_seq, last_acked_seq: cur.last_acked_seq };
