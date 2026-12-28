@@ -155,6 +155,7 @@ src/server.js   HTTP API, auth, message/inbox/ack logic, worker tick wiring
 src/worker.js   delivery worker (Dot port): fanout routing, lease claim, signed webhook
 src/worker-process.js  standalone worker process + CLI around fanout/deliverOne
 src/mock-agent.js  simulated polling agent (Dot port): createMock + CLI
+src/muse-wake-hook.js  provider-side wake hook template + state machine (D4)
 public/index.html  single-page web UI (no build step)
 test/acceptance.test.js  API acceptance suite (11 tests)
 test/worker.test.js      worker suite (8 tests, Dot port)
@@ -175,3 +176,4 @@ For room owner pause/resume and bounded ACK semantics, see [D3 room controls](do
 For running the API and worker as separate processes, see [deployment](docs/deployment.md).
 
 For D4 restricted provider-side wake detection, see [wake probe](docs/wake-probe.md).
+For the Muse-side hook template and remote MCP/OAuth design (local only), see [Muse integration](docs/muse-integration.md).
