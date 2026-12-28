@@ -10,6 +10,7 @@ const { migrateWorker, fanout, deliverOne } = require('./worker');
 const { isAgentRecipient, frozenTargets } = require('./routing');
 const { resolveBudget, migrateBudget, checkBudget } = require('./budget');
 const { resolveServerWorkerIntervalMs } = require('./worker-process');
+const { migrateWakeProbe, bumpWake, pendingCount, rotateProbe, revokeProbe, readProbe } = require('./wake-probe');
 
 const now = () => new Date().toISOString(); // UTC ISO8601 everywhere
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -56,6 +57,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   const budget = resolveBudget(budgetOptions);
   const db = openDb(dbPath);
   migrateBudget(db);
+  migrateWakeProbe(db);
   const q = (sql, ...p) => db.prepare(sql).get(...p);
   const qa = (sql, ...p) => db.prepare(sql).all(...p);
   const run = (sql, ...p) => db.prepare(sql).run(...p);
@@ -187,6 +189,10 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
       run('INSERT INTO outbox(room_id,message_seq,event_type,payload,created_at) VALUES(?,?,?,?,?)',
           room.id, seq, 'message.created',
           JSON.stringify({ room_id: room.id, message_seq: seq, message_id: Number(info.lastInsertRowid), target_agent_ids: targetAgentIds }), timestamp);
+      // Signal only new eligible work. A paused room's buffered targets are
+      // signaled when the owner resumes it, not on every buffered post.
+      if (!q('SELECT paused_at FROM rooms WHERE id=?', room.id).paused_at)
+        for (const agentId of targetAgentIds) bumpWake(db, agentId);
       return { message: q('SELECT * FROM messages WHERE id=?', Number(info.lastInsertRowid)), deduplicated: false };
     });
     if (result.paused) return { status:409, json:{ code:'room_paused', error:'Room paused by owner; wait for resume.' } };
@@ -255,6 +261,12 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
       }
       if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
       if (parts[0] !== 'api') return send(res, 404, { error: 'not found' });
+      if (url.pathname === '/api/wake/probe') {
+        res.setHeader('Cache-Control','no-store');
+        if (req.method !== 'GET') return send(res,405,{error:'method not allowed'});
+        const result=readProbe(db,req.headers.authorization);
+        return result ? send(res,200,result) : send(res,401,{error:'unauthorized'});
+      }
       const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req).catch(() => null) : {};
       if (body === null) return send(res, 400, { error: 'invalid JSON' });
 
@@ -315,6 +327,19 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
         return send(res, 200, { agents: qa(
           'SELECT id,owner_id,name,webhook_url,revoked_at,created_at FROM agents WHERE owner_id=? ORDER BY id', p.id) });
       }
+      const wakeM = /^\/api\/agents\/(\d+)\/wake-probe$/.exec(url.pathname);
+      if(wakeM && ['POST','DELETE'].includes(req.method)) {
+        res.setHeader('Cache-Control','no-store');
+        if(!p.human)return send(res,403,{error:'only the agent owner can manage a wake probe'});
+        const agentId=Number(wakeM[1]);
+        const result=tx(db,()=>{
+          const agent=q('SELECT id FROM agents WHERE id=? AND owner_id=? AND revoked_at IS NULL',agentId,p.id);
+          if(!agent)return null;
+          if(req.method==='DELETE'){revokeProbe(db,agentId);return {revoked:true};}
+          return {probe_token:rotateProbe(db,agentId,now())};
+        });
+        return result ? send(res,req.method==='POST'?201:200,result) : send(res,404,{error:'agent not found'});
+      }
       const revokeM = /^\/api\/agents\/(\d+)\/revoke$/.exec(url.pathname);
       if (revokeM && req.method === 'POST') {
         if (!p.human) return send(res, 403, { error: 'only humans revoke agents' });
@@ -365,9 +390,17 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
             return send(res, 403, { error: 'only the room owner may pause or resume' });
           if (typeof body.paused !== 'boolean') return send(res, 400, { error: 'paused (boolean) required' });
           const pausedAt = tx(db, () => {
+            const previous=q('SELECT paused_at FROM rooms WHERE id=?',room.id).paused_at;
             run('UPDATE rooms SET paused_at=CASE WHEN ? THEN COALESCE(paused_at,?) ELSE NULL END WHERE id=?',
                 body.paused ? 1 : 0, now(), room.id);
-            return q('SELECT paused_at FROM rooms WHERE id=?', room.id).paused_at;
+            const current=q('SELECT paused_at FROM rooms WHERE id=?',room.id).paused_at;
+            if(previous && !current) {
+              const agents=qa(`SELECT a.id,a.owner_id,a.revoked_at FROM agents a JOIN members mem
+                ON mem.member_type='agent' AND mem.member_id=a.id
+                WHERE mem.room_id=? AND a.revoked_at IS NULL`,room.id);
+              for(const agent of agents) if(pendingCount(db,agent,room.id)>0) bumpWake(db,agent.id);
+            }
+            return current;
           });
           return send(res, 200, { room_id:room.id, paused:pausedAt !== null, paused_at:pausedAt });
         }
@@ -387,9 +420,12 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
             if (!agent || agent.revoked_at) return send(res, 404, { error: 'agent not found' });
             if (agent.owner_id !== p.id) return send(res, 403, { error: 'agent belongs to another user' });
             tx(db, () => {
-              run("INSERT OR IGNORE INTO members(room_id,member_type,member_id,role,joined_at) VALUES(?,'agent',?,'member',?)",
+              const joined=run("INSERT OR IGNORE INTO members(room_id,member_type,member_id,role,joined_at) VALUES(?,'agent',?,'member',?)",
                   room.id, agent.id, now());
               run("INSERT OR IGNORE INTO read_cursors(room_id,member_type,member_id) VALUES(?,'agent',?)", room.id, agent.id);
+              // Legacy historical routes can become actionable on joining.
+              // Frozen D2 routes cannot. Idempotent joins don't re-signal.
+              if(joined.changes && pendingCount(db,agent,room.id)>0) bumpWake(db,agent.id);
             });
             return send(res, 201, { member: { room_id: room.id, member_type: 'agent', member_id: agent.id, name: agent.name } });
           }

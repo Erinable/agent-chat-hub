@@ -173,3 +173,5 @@ data.db         created on first `npm start` (gitignored)
 
 For room owner pause/resume and bounded ACK semantics, see [D3 room controls](docs/room-controls.md).
 For running the API and worker as separate processes, see [deployment](docs/deployment.md).
+
+For D4 restricted provider-side wake detection, see [wake probe](docs/wake-probe.md).
