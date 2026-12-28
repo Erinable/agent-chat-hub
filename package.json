@@ -1,0 +1,14 @@
+{
+  "description": "D1 prototype: independent human+agent group chat (original code, zero dependencies)",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "name": "agent-chat-prototype",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "mock-agent": "node src/mock-agent.js"
+  },
+  "version": "0.1.0"
+}

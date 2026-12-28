@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {migrateWorker,fanout,deliverOne,signature,verifySignature,publicAddress,routeRecipients,sendWebhook} from './worker.ts';
+function fixture(){
+ const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE agents(id TEXT PRIMARY KEY,owner_id TEXT,webhook_url TEXT,revoked_at TEXT);
+ CREATE TABLE members(room_id TEXT,member_type TEXT,member_id TEXT);
+ CREATE TABLE messages(room_id TEXT,seq INTEGER,author_type TEXT,author_id TEXT,reply_to_seq INTEGER,mentions TEXT,PRIMARY KEY(room_id,seq));
+ CREATE TABLE outbox(id TEXT PRIMARY KEY,room_id TEXT,message_seq INTEGER,created_at TEXT,processed_at TEXT);
+ CREATE TABLE deliveries(id TEXT PRIMARY KEY,outbox_id TEXT,agent_id TEXT,status TEXT,attempts INTEGER,next_retry_at TEXT,last_error TEXT,created_at TEXT,updated_at TEXT);
+ INSERT INTO agents VALUES('a','u','https://a.example',NULL),('b','u','https://b.example',NULL),('c','v','https://c.example',NULL),('revoked','u','https://r.example','x'),('poll','u',NULL,NULL);
+ INSERT INTO members VALUES('r','agent','a'),('r','agent','b'),('r','agent','c'),('r','agent','revoked'),('r','agent','poll');
+ INSERT INTO messages VALUES('r',1,'human','u',NULL,'[]');
+ INSERT INTO outbox VALUES('o','r',1,'2026-12-28T00:00:00.000Z',NULL);`);
+ migrateWorker(db);return db;
+}
+const t0=Date.parse('2026-12-28T01:00:00Z'),secret='x'.repeat(48);
+test('fan-out owner broadcast, skip foreign/revoked/poll, idempotent',()=>{
+ const db=fixture();assert.equal(fanout(db,t0),2);assert.equal(fanout(db,t0),0);
+ db.prepare('UPDATE outbox SET processed_at=NULL').run();assert.equal(fanout(db,t0),0);
+ assert.deepEqual(db.prepare('SELECT agent_id FROM deliveries ORDER BY agent_id').all().map(x=>x.agent_id),['a','b']);db.close();
+});
+test('direct routing, reply and self suppression',()=>{
+ const a={id:'a',owner_id:'u',webhook_url:null,revoked_at:null},b={...a,id:'b'};
+ assert.deepEqual(routeRecipients({room_id:'r',seq:1,author_type:'human',author_id:'u',reply_to_seq:null,mentions:'["b"]'},[a,b]).map(a=>a.id),['b']);
+ assert.deepEqual(routeRecipients({room_id:'r',seq:2,author_type:'agent',author_id:'a',reply_to_seq:1,mentions:'["a"]'},[a,b],{author_type:'agent',author_id:'b'}).map(a=>a.id),['b']);
+});
+test('retry, stable event id, succeeded response distinct from ack',async()=>{
+ const db=fixture();fanout(db,t0);let t=t0;let calls=0;const seen:string[]=[];
+ const cfg={secretFor:()=>secret,now:()=>t,maxAttempts:3,deliver:async(_u:string,e:{event_id:string},_s:string)=>{seen.push(e.event_id);if(calls++===0)throw Error('network');}};
+ await deliverOne(db,cfg);await deliverOne(db,cfg);assert.equal(await deliverOne(db,cfg),false);
+ t+=1000;await deliverOne(db,cfg);assert.equal(seen[0],seen[2]);assert.equal(db.prepare("SELECT count(*) n FROM deliveries WHERE status='sent'").get()?.n,2);db.close();
+});
+test('lease claim excludes parallel workers; stale completion cannot overwrite reclaimed delivery',async()=>{
+ const db=fixture();fanout(db,t0);db.prepare("DELETE FROM deliveries WHERE agent_id='b'").run();
+ let t=t0;let unblock!:()=>void;const hold=new Promise<void>(r=>unblock=r);
+ let entered!:()=>void;const inFlight=new Promise<void>(r=>entered=r);
+ const pending=deliverOne(db,{secretFor:()=>secret,now:()=>t,deliver:async()=>{entered();await hold;throw Error('late error');}});
+ await inFlight;assert.equal(await deliverOne(db,{secretFor:()=>secret,now:()=>t,deliver:async()=>{}}),false);
+ t+=30001;assert.equal(await deliverOne(db,{secretFor:()=>secret,now:()=>t,deliver:async()=>{}}),true);
+ unblock();await pending;assert.equal(db.prepare("SELECT status FROM deliveries").get()?.status,'sent');db.close();
+});
+test('revocation before delivery prevents callback',async()=>{
+ const db=fixture();fanout(db,t0);db.prepare('UPDATE agents SET revoked_at=?').run('x');let called=0;
+ for(let i=0;i<2;i++)await deliverOne(db,{secretFor:()=>secret,now:()=>t0,deliver:async()=>{called++;}});
+ assert.equal(called,0);assert.equal(db.prepare("SELECT count(*) n FROM deliveries WHERE status='dead'").get()?.n,2);db.close();
+});
+test('dead after final attempt incl crash expiry',async()=>{
+ const db=fixture();fanout(db,t0);db.prepare("DELETE FROM deliveries WHERE agent_id='b'").run();
+ await deliverOne(db,{secretFor:()=>secret,now:()=>t0,maxAttempts:1,deliver:async()=>{throw Error('oh');}});
+ assert.equal(db.prepare('SELECT status FROM deliveries').get()?.status,'dead');
+ db.prepare("UPDATE deliveries SET status='failed',lease_until=?").run(new Date(t0+1000).toISOString());
+ await deliverOne(db,{secretFor:()=>secret,now:()=>t0+2000,maxAttempts:1});
+ assert.equal(db.prepare('SELECT status FROM deliveries').get()?.status,'dead');db.close();
+});
+test('signature covers exact body, timestamp, rejects stale/modified inputs',()=>{
+ const ts=String(t0),body='{"event_id":"123"}',sig='sha256='+signature(secret,ts,body);
+ assert.equal(verifySignature(secret,ts,body,sig,t0),true);
+ assert.equal(verifySignature(secret,ts,body+' ',sig,t0),false);
+ assert.equal(verifySignature(secret,ts,body,sig,t0+301000),false);
+ assert.equal(verifySignature(secret,'x',body,sig,t0),false);
+});
+test('SSRF blocks private, loopback, link-local, multicast, IPv4-mapped and HTTP',async()=>{
+ for(const ip of ['0.0.0.0','127.0.0.1','10.0.0.1','169.254.169.254','192.168.0.1','100.64.0.1','224.0.0.1','::1','::ffff:127.0.0.1','fe80::1','fc00::1','2001:db8::1'])assert.equal(publicAddress(ip),false,ip);
+ for(const ip of ['8.8.8.8','2606:4700:4700::1111'])assert.equal(publicAddress(ip),true,ip);
+ const event={event_id:'e',room_id:'r',message_seq:1};
+ for(const url of ['http://8.8.8.8','https://127.0.0.1','https://[::1]','https://user:pass@8.8.8.8','https://8.8.8.8:444'])await assert.rejects(sendWebhook(url,event,secret));
+});

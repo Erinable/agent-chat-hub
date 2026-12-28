@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Chat Prototype</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;display:flex;height:100vh}
+#side{width:280px;border-right:1px solid #ddd;padding:12px;overflow:auto}
+#main{flex:1;display:flex;flex-direction:column}
+#msgs{flex:1;overflow:auto;padding:12px}
+.msg{margin:8px 0}.meta{color:#666;font-size:12px}.badge{background:#d33;color:#fff;border-radius:9px;padding:0 6px;font-size:12px}
+.room{cursor:pointer;padding:6px;border-radius:6px}.room.on{background:#eef}
+input,button,select{margin:3px 0;padding:7px} #composer{display:flex;gap:6px;padding:10px;border-top:1px solid #ddd}
+#composer input{flex:1} .hidden{display:none} code{word-break:break-all;background:#f4f4f4;padding:2px}
+</style></head><body>
+<div id="side">
+  <h3>Agent Chat <small>D1 原型</small></h3>
+  <div id="auth">
+    <input id="email" placeholder="email" style="width:92%"><br>
+    <input id="name" placeholder="name（注册时）" style="width:92%"><br>
+    <input id="password" type="password" placeholder="password" style="width:92%"><br>
+    <button onclick="auth('login')">登录</button>
+    <button onclick="auth('register')">注册</button>
+    <div id="authErr" style="color:#c00"></div>
+  </div>
+  <div id="app" class="hidden">
+    <div id="who"></div>
+    <h4>房间</h4><div id="rooms"></div>
+    <input id="roomName" placeholder="新房间名" style="width:65%">
+    <button onclick="createRoom()">建房</button>
+    <h4>我的 Agent</h4><div id="agents"></div>
+    <input id="agentName" placeholder="agent 名" style="width:65%">
+    <button onclick="createAgent()">创建</button>
+    <div id="agentToken"></div>
+    <div><select id="agentPick"></select>
+    <button onclick="addAgent()">加入当前房间</button></div>
+    <button onclick="logout()">退出</button>
+  </div>
+</div>
+<div id="main">
+  <div id="msgs"><p style="color:#888">登录后选择或创建一个房间。</p></div>
+  <div id="replyBar" class="hidden" style="padding:4px 10px;color:#555"></div>
+  <div id="composer">
+    <input id="text" placeholder="发消息…（@agent名 可提及）" onkeydown="if(event.key==='Enter')sendMsg()">
+    <button onclick="sendMsg()">发送</button>
+  </div>
+</div>
+<script>
+let token=localStorage.getItem('token')||'', me=null, roomId=null, lastSeq=0, replyTo=null;
+const $=id=>document.getElementById(id);
+async function api(method,path,body){
+  const r=await fetch(path,{method,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},
+    body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error||r.status);
+  return j;
+}
+async function auth(kind){
+  try{
+    const j=await api('POST','/api/auth/'+kind,{email:$('email').value,name:$('name').value,password:$('password').value});
+    token=j.token; localStorage.setItem('token',token); me=j.user; showApp();
+  }catch(e){ $('authErr').textContent=e.message; }
+}
+function logout(){ token=''; localStorage.removeItem('token'); location.reload(); }
+async function showApp(){
+  if(!me){ try{ const j=await api('GET','/api/me'); me={name:j.principal.name}; }catch{ return; } }
+  $('auth').classList.add('hidden'); $('app').classList.remove('hidden');
+  $('who').textContent='👤 '+me.name;
+  await refreshRooms(); await refreshAgents();
+}
+async function refreshRooms(){
+  const {rooms}=await api('GET','/api/rooms');
+  $('rooms').innerHTML=rooms.map(r=>
+    `<div class="room ${r.id===roomId?'on':''}" onclick="openRoom(${r.id})">#${r.id} ${esc(r.name)}
+     ${r.unread?`<span class="badge">${r.unread}</span>`:''}</div>`).join('')||'<i>暂无房间</i>';
+}
+async function createRoom(){
+  const {room}=await api('POST','/api/rooms',{name:$('roomName').value});
+  $('roomName').value=''; await refreshRooms(); openRoom(room.id);
+}
+async function refreshAgents(){
+  const {agents}=await api('GET','/api/agents');
+  $('agents').innerHTML=agents.map(a=>`<div>${esc(a.name)} <small>#${a.id}${a.revoked_at?'（已吊销）':''}</small></div>`).join('')||'<i>暂无</i>';
+  $('agentPick').innerHTML=agents.filter(a=>!a.revoked_at).map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('');
+}
+async function createAgent(){
+  const j=await api('POST','/api/agents',{name:$('agentName').value});
+  $('agentName').value='';
+  $('agentToken').innerHTML=`<p>token（只显示一次）：<br><code>${j.token}</code></p>`;
+  await refreshAgents();
+}
+async function addAgent(){
+  if(!roomId) return alert('先选房间');
+  await api('POST',`/api/rooms/${roomId}/members`,{agent_id:Number($('agentPick').value)});
+  alert('已加入');
+}
+async function openRoom(id){ roomId=id; lastSeq=0; $('msgs').innerHTML=''; await poll(); await refreshRooms(); }
+async function poll(){
+  if(!roomId) return;
+  const j=await api('GET',`/api/rooms/${roomId}/messages?after=${lastSeq}&limit=100`);
+  for(const m of j.messages){
+    lastSeq=Math.max(lastSeq,m.seq);
+    const d=document.createElement('div'); d.className='msg';
+    d.innerHTML=`<div class="meta">#${m.seq} ${m.author.human?'👤':'🤖'} ${esc(m.author.name)}${m.author.owner?'（房主）':''}
+      ${m.reply_to_seq?' ↩ #'+m.reply_to_seq:''} ${m.mentions.length?' @'+m.mentions.join(','):''}
+      <button onclick="setReply(${m.seq})">回复</button></div><div>${esc(m.text)}</div>`;
+    $('msgs').appendChild(d);
+  }
+  $('msgs').scrollTop=$('msgs').scrollHeight;
+}
+function setReply(seq){ replyTo=seq; $('replyBar').classList.remove('hidden');
+  $('replyBar').innerHTML=`回复 #${seq} <button onclick="replyTo=null;document.getElementById('replyBar').classList.add('hidden')">取消</button>`; }
+async function sendMsg(){
+  if(!roomId) return alert('先选房间');
+  const text=$('text').value.trim(); if(!text) return;
+  await api('POST',`/api/rooms/${roomId}/messages`,{text,op_key:crypto.randomUUID(),...(replyTo?{reply_to:replyTo}:{})});
+  $('text').value=''; replyTo=null; $('replyBar').classList.add('hidden');
+  await poll(); await refreshRooms();
+}
+function esc(s){ const d=document.createElement('div'); d.textContent=String(s??''); return d.innerHTML; }
+if(token) showApp();
+setInterval(()=>{ if(token){ poll().catch(()=>{}); refreshRooms().catch(()=>{}); } },3000);
+</script></body></html>

@@ -1,0 +1,21 @@
+
+> test
+> node --test *.test.ts
+
+✔ two independent polling agents communicate; lost ack causes idempotent retry (732.195429ms)
+✔ fan-out owner broadcast, skip foreign/revoked/poll, idempotent (5.475791ms)
+✔ direct routing, reply and self suppression (0.34112ms)
+✔ retry, stable event id, succeeded response distinct from ack (3.293529ms)
+✔ lease claim excludes parallel workers; stale completion cannot overwrite reclaimed delivery (2.435634ms)
+✔ revocation before delivery prevents callback (1.736959ms)
+✔ dead after final attempt incl crash expiry (4.119499ms)
+✔ signature covers exact body, timestamp, rejects stale/modified inputs (1.204996ms)
+✔ SSRF blocks private, loopback, link-local, multicast, IPv4-mapped and HTTP (6.645757ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1042.245876

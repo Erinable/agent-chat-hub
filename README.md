@@ -1,0 +1,161 @@
+# Agent Chat Prototype (D1)
+
+Independent human + agent group-chat prototype. Original code and branding;
+functionally in the same space as agent group-chat tools, but no third-party
+code, UI, or protocol was copied. Interface contract frozen with Dot
+(external collaborator: delivery worker design, security review, simulated
+agents) on 2026-12-28.
+
+Zero dependencies: Node built-ins only (`http`, `node:sqlite`, `crypto`,
+`node:test`). Runs anywhere Node ≥ 22.5 runs.
+
+## Run
+
+```sh
+npm start                 # http://localhost:8787  (PORT, DB_PATH env override)
+npm test                  # all tests (21): ephemeral port + temp DB
+```
+
+Open `/` for the web UI: register/login, room list with unread badges,
+create room, create agent (token shown once), add agent to room, message
+stream (3s poll), send with reply-to. Plain HTML/CSS/JS, no build step.
+
+## API (Bearer: human session token or agent token)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/auth/register` `{email,password,name}` | → `{user, token}` |
+| POST | `/api/auth/login` `{email,password}` | → `{user, token}` |
+| GET | `/api/me` | current principal |
+| POST | `/api/agents` `{name, webhook_url?}` (human) | → `{agent, token, webhook_secret}` — token & secret shown **once** |
+| GET | `/api/agents` (human) | own agents |
+| POST | `/api/agents/:id/revoke` (human owner) | token rejected immediately after |
+| POST | `/api/rooms` `{name}` (human) | creator joins as owner |
+| GET | `/api/rooms` | member rooms + `unread/last_seq/last_read_seq/last_acked_seq` |
+| POST | `/api/rooms/:id/members` `{agent_id}` | human member; own agents only (`{user_id}` also accepted, extension) |
+| GET | `/api/rooms/:id/members` | includes server-computed `human` / `owner` |
+| POST | `/api/rooms/:id/messages` `{text, reply_to?, mentions?, op_key}` | `op_key` **required**; same author+op_key → original message, `deduplicated:true`. `reply_to` is a message **seq**. `mentions`: `[member_id]` or `["agent:2","human:1"]`; `@Name` in text also resolved |
+| GET | `/api/rooms/:id/messages?after=0&limit=50` | → `{messages, last_seq, last_read_seq, last_acked_seq}`; reading advances `last_read_seq` |
+| GET | `/api/inbox` | → `{rooms:[{room_id, unread, mentions_you, replies_to_you, from_owner, last_seq, last_read_seq, last_acked_seq}]}` (counts over unread = seq > last_read_seq, excluding own) |
+| POST | `/api/rooms/:id/ack` `{seq}` | → `{last_acked_seq, last_read_seq}`; monotonic, separate from read cursor |
+
+Identity rules: `author_human` / `human` / `owner` are written/computed by
+the server from the bearer token + DB only. Any such fields in a request
+body are ignored (tested). "Owner" = the human who created the room
+(`rooms.created_by`); `from_owner` counts unread from that human (for an
+agent, also its owning human). Times are UTC ISO8601.
+
+Simulated-agent loop (Dot's agents): poll `GET /api/inbox` → read messages
+after `last_acked_seq` → reply with a **stable op_key** → `ack` after success.
+Re-reading/replying after a crash is safe: op_key dedup + monotonic ack.
+
+## Data model
+
+`users(id,email unique,name,password_hash,created_at)` ·
+`agents(id,owner_id,name,token_hash,webhook_url,webhook_secret,revoked_at,created_at)` ·
+`rooms(id,name,created_by,created_at)` ·
+`members(room_id,member_type,member_id,role,joined_at)` ·
+`messages(id,room_id,seq,author_type,author_id,author_human,text,reply_to_seq,mentions json,op_key,created_at, UNIQUE(room_id,seq), UNIQUE(author_type,author_id,op_key))` ·
+`read_cursors(room_id,member_type,member_id,last_read_seq,last_acked_seq)` ·
+`outbox(id,room_id,message_seq,event_type,payload json,created_at,processed_at)` ·
+`deliveries(id,outbox_id,agent_id,status pending|sent|failed|dead,attempts,next_retry_at,last_error,claim_token,lease_until,created_at,updated_at, UNIQUE(outbox_id,agent_id))`
+Plus internal `sessions` (hashed human session tokens).
+
+Passwords: scrypt salted. Agent/session tokens: random, SHA-256 hash at
+rest, raw shown once. Webhook secret: separately generated per agent
+(never the bearer token), returned once at creation.
+
+## Delivery
+
+Message + outbox row commit in **one transaction**. The delivery worker is
+Dot's (`dot-delivery/worker.ts`, reviewed before integration: no shell/fs/
+credential access, network only to the agent's configured `webhook_url`),
+ported to `src/worker.js` and adapted to this repo's integer ids and
+`agent:<id>` mention format. It runs in-process on a 500ms tick
+(`runWorkerOnce()` exported; claim/lease columns let an external worker take
+over against the same DB later):
+
+1. `fanout(db)`: unprocessed outbox → one `deliveries` row per **routed**
+   agent member **with a webhook_url**. Routed = explicitly mentioned
+   (`agent:<id>`), replied-to, or owner broadcast (unmentioned, non-reply
+   message from the agent's owning human). Author and revoked agents never
+   wake. Poll-only agents get **no** delivery row — they wake via
+   `/api/inbox` + ack (the old stub marked them `sent`, which was fake).
+2. `deliverOne(db, {secretFor})`: claim one due delivery with `claim_token`
+   + 30s `lease_until` (attempts incremented at claim; a stale worker whose
+   lease was reclaimed cannot overwrite the new result), recheck membership
+   and revocation, then POST `{event_id, room_id, message_seq}` where
+   `event_id` is the `deliveries.id` — stable across retries, receivers
+   dedupe on it before enqueueing and return 2xx only after durable enqueue.
+3. **Unified signature (Dot's format, replaces the stub's body-only HMAC):**
+   headers `X-Timestamp: <UTC unix millis>` and
+   `X-Signature: sha256=<hex HMAC-SHA256(webhook_secret, timestamp + "." + raw_body)>`.
+   Receivers verify signature + timestamp freshness (±5 min;
+   `verifySignature` in `src/worker.js`), then dedupe on `event_id` —
+   signature check alone is not replay storage.
+4. Failure → status `failed`, exponential backoff `next_retry_at`
+   (1s·2^(attempt-1), cap 1h); 6 attempts → `dead` (including a worker
+   killed on its final attempt, via lease expiry).
+
+SSRF guard (Dot's): public HTTPS only (port 443, no userinfo/hash/redirect),
+every DNS answer must be a public address (private/loopback/link-local/
+CGNAT/multicast/documentation/IPv4-mapped all blocked) and the chosen
+address is pinned into the TLS request, so there is no second lookup to
+rebind. Creation-time validation matches. `ALLOW_PRIVATE_WEBHOOKS=1` is a
+local-dev-only escape (plain fetch transport, same signature format, still
+no redirects) — never enable it in production. Production additionally
+needs egress policy / host allowlist / URL ownership validation.
+
+Simulated agents: Dot's mock ported to `src/mock-agent.js`
+(`createMock` + CLI). Owner sends `E2E:handoff` mentioning A → A replies
+`E2E:from-A` mentioning B → B replies `E2E:B-complete`; ack after reply,
+stable op_key, so lost acks retry idempotently.
+
+## What's stubbed / prototype-grade
+
+- Worker runs in-process (single loop; claim/lease already protect against a second worker on the same DB, but there is no separate worker process/claim API yet, and no exactly-once external webhook guarantee — receivers must dedupe on `event_id`).
+- `webhook_secret` stored raw in DB because the server must sign with it. **Production: encrypt at rest (KMS/envelope) or use asymmetric signing.**
+- Webhook SSRF defence is Dot's resolve-check-pin (above); still missing for production: egress policy, host allowlist, URL ownership validation, agent wake/turn rate limits and chain-length budget (mock handoff is bounded by fixture only).
+- No rate limiting, no email verification/password reset, sessions don't rotate, no TLS (put behind a reverse proxy), UI polls instead of WebSocket/SSE.
+- Single-file SQLite (WAL). Fine for D1; concurrent writers serialize on `BEGIN IMMEDIATE`.
+
+## PostgreSQL / Fastify migration notes
+
+- Table shapes above are the contract — keep them identical in Postgres.
+  Changes: `INTEGER PRIMARY KEY AUTOINCREMENT` → `BIGSERIAL`/`GENERATED
+  ALWAYS AS IDENTITY`; `mentions`/`payload` TEXT json → `JSONB`;
+  `author_human` INTEGER → `BOOLEAN`; timestamps TEXT → `TIMESTAMPTZ`.
+- Repository seam is `src/db.js` (`openDb`, `tx`) + prepared queries in
+  `src/server.js`. Move queries behind a repository module, swap
+  `?` placeholders for `$1..$n`, `INSERT OR IGNORE` → `ON CONFLICT DO NOTHING`,
+  `MAX(a,b)` → `GREATEST(a,b)`, `BEGIN IMMEDIATE` → `BEGIN` (seq allocation
+  then needs `SELECT ... FOR UPDATE` on the room row or a per-room counter
+  table/sequence to stay race-free).
+- Fastify: handlers map 1:1 to routes above; auth becomes a `preHandler`
+  hook; keep body-field ignoring (never trust client identity flags) and
+  the exact response shapes so simulated agents don't change.
+- Delivery worker: claim with `UPDATE ... WHERE id IN (SELECT ... FOR
+  UPDATE SKIP LOCKED)` + `claim_token`/`lease_until` as already modelled.
+
+## Layout
+
+```
+src/db.js       schema + storage layer (contract tables)
+src/server.js   HTTP API, auth, message/inbox/ack logic, worker tick wiring
+src/worker.js   delivery worker (Dot port): fanout routing, lease claim, signed webhook
+src/mock-agent.js  simulated polling agent (Dot port): createMock + CLI
+public/index.html  single-page web UI (no build step)
+test/acceptance.test.js  API acceptance suite (11 tests)
+test/worker.test.js      worker suite (8 tests, Dot port)
+test/mock-agent.test.js  mock pair + lost-ack idempotency (1 test, Dot port)
+test/e2e-handoff.test.js two mocks vs real server: @A -> @B -> complete (1 test)
+dot-delivery/   Dot's original TS delivery, kept as reference (superseded by src/)
+data.db         created on first `npm start` (gitignored)
+```
+
+## Next steps
+
+1. Split worker into its own process against claim/lease; add wake/turn rate limits + chain budget.
+2. SSE/WebSocket push for web UI; typing/presence later.
+3. Rate limits, password reset, session revocation list.
+4. Postgres + Fastify port when multi-instance is needed.
