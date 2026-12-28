@@ -16,6 +16,7 @@ const { lookup } = require('node:dns/promises');
 const { request } = require('node:https');
 const { BlockList, isIP } = require('node:net');
 const { tx } = require('./db');
+const { isAgentRecipient } = require('./routing');
 
 const iso = (n) => new Date(n).toISOString();
 
@@ -27,22 +28,9 @@ function migrateWorker(db) {
           'CREATE INDEX IF NOT EXISTS delivery_due ON deliveries(status,next_retry_at,lease_until);');
 }
 
-// Wake policy: an agent is routed a delivery iff it is explicitly mentioned,
-// or the message replies to one of its messages, or it is an unmentioned,
-// non-reply message from the agent's owning human (owner broadcast).
-// The author agent never wakes itself; revoked agents never wake.
+// Shared authoritative policy: mentions > reply target > owner broadcast.
 function routeRecipients(message, agents, replyAuthor) {
-  let mentions;
-  try { mentions = JSON.parse(message.mentions ?? '[]'); } catch { mentions = []; }
-  const ids = new Set((Array.isArray(mentions) ? mentions : [])
-    .filter(x => typeof x === 'string' && /^agent:\d+$/.test(x))
-    .map(x => Number(x.slice(6))));
-  return agents.filter(a => !a.revoked_at &&
-    !(message.author_type === 'agent' && message.author_id === a.id) &&
-    (ids.has(a.id) ||
-     (replyAuthor?.author_type === 'agent' && replyAuthor.author_id === a.id) ||
-     (message.author_type === 'human' && message.author_id === a.owner_id &&
-      ids.size === 0 && message.reply_to_seq == null)));
+  return agents.filter(agent => isAgentRecipient(message, agent, replyAuthor));
 }
 
 // outbox -> deliveries. Only routed agents WITH a webhook_url get a row;

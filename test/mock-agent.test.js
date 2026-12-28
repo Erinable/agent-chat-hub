@@ -5,6 +5,7 @@ const http = require('node:http');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createMock } = require('../src/mock-agent');
+const { isAgentRecipient } = require('../src/routing');
 
 test('two independent polling agents communicate; lost ack causes idempotent retry', async () => {
   // agent A id=1, agent B id=2, owner human id=10; token = 'tok-<id>'
@@ -25,7 +26,13 @@ test('two independent polling agents communicate; lost ack causes idempotent ret
       return;
     }
     if (u.pathname === '/api/rooms/1/messages' && req.method === 'GET') {
-      send({ messages: rows.filter(x => x.seq > Number(u.searchParams.get('after'))).slice(0, 50),
+      const messages = rows.filter(x => x.seq > Number(u.searchParams.get('after'))).slice(0, 50).map(m => {
+        const target = rows.find(x => x.seq === m.reply_to_seq);
+        return { ...m, addressed_to_me: isAgentRecipient(
+          { ...m, author_type: m.author.type, author_id: m.author.id },
+          { id, owner_id: 10 }, target && { author_type: target.author.type, author_id: target.author.id }) };
+      });
+      send({ messages,
              last_seq: rows.length });
       return;
     }
