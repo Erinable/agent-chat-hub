@@ -7,7 +7,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { openDb, tx } = require('./db');
 const { migrateWorker, fanout, deliverOne } = require('./worker');
-const { isAgentRecipient } = require('./routing');
+const { isAgentRecipient, frozenTargets } = require('./routing');
+const { resolveBudget, migrateBudget, checkBudget } = require('./budget');
 
 const now = () => new Date().toISOString(); // UTC ISO8601 everywhere
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -50,8 +51,10 @@ function webhookUrlAllowed(raw) {
 }
 
 function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data.db'),
-                     workerIntervalMs = 500 } = {}) {
+                     workerIntervalMs = 500, budget: budgetOptions = {} } = {}) {
+  const budget = resolveBudget(budgetOptions);
   const db = openDb(dbPath);
+  migrateBudget(db);
   const q = (sql, ...p) => db.prepare(sql).get(...p);
   const qa = (sql, ...p) => db.prepare(sql).all(...p);
   const run = (sql, ...p) => db.prepare(sql).run(...p);
@@ -90,6 +93,9 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   }
 
   function addressedToAgent(row, p) {
+    const event = q('SELECT payload FROM outbox WHERE room_id=? AND message_seq=?', row.room_id, row.seq);
+    const frozen = frozenTargets(event?.payload);
+    if (frozen !== null) return frozen.includes(p.id);
     const reply = row.reply_to_seq == null ? undefined : q(
       'SELECT author_type,author_id FROM messages WHERE room_id=? AND seq=?',
       row.room_id, row.reply_to_seq);
@@ -149,23 +155,39 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
     const result = tx(db, () => {
       const existing = q('SELECT * FROM messages WHERE author_type=? AND author_id=? AND op_key=?',
                          p.type, p.id, opKey);
-      if (existing) return { message: existing, deduplicated: true };
+      if (existing) {
+        // Never return an idempotent result from a different room.
+        if (existing.room_id !== room.id) return { conflict: true };
+        return { message: existing, deduplicated: true };
+      }
       if (replyTo !== null && !q('SELECT 1 AS x FROM messages WHERE room_id=? AND seq=?', room.id, replyTo)) {
         return { error: 'reply_to seq not found in room' };
       }
       const seq = q('SELECT COALESCE(MAX(seq),0)+1 AS s FROM messages WHERE room_id=?', room.id).s;
       const mentions = normalizeMentions(room.id, body.mentions, text);
+      const replyAuthor = replyTo == null ? undefined : q(
+        'SELECT author_type,author_id FROM messages WHERE room_id=? AND seq=?', room.id, replyTo);
+      const members = qa(`SELECT a.id,a.owner_id,a.revoked_at FROM agents a JOIN members m
+        ON m.member_type='agent' AND m.member_id=a.id WHERE m.room_id=?`, room.id);
+      const targetAgentIds = members.filter(a => isAgentRecipient(
+        { author_type:p.type, author_id:p.id, reply_to_seq:replyTo, mentions }, a, replyAuthor))
+        .map(a => a.id);
+      const timestamp = now();
+      const denied = checkBudget(db, room.id, p, targetAgentIds.length, budget, Date.parse(timestamp));
+      if (denied) return { denied };
       const info = run(
         `INSERT INTO messages(room_id,seq,author_type,author_id,author_human,text,reply_to_seq,mentions,op_key,created_at)
          VALUES(?,?,?,?,?,?,?,?,?,?)`,
         room.id, seq, p.type, p.id, p.human ? 1 : 0, text, replyTo,
-        JSON.stringify(mentions), opKey, now());
+        JSON.stringify(mentions), opKey, timestamp);
       // outbox row in the SAME transaction as the message
       run('INSERT INTO outbox(room_id,message_seq,event_type,payload,created_at) VALUES(?,?,?,?,?)',
           room.id, seq, 'message.created',
-          JSON.stringify({ room_id: room.id, message_seq: seq, message_id: Number(info.lastInsertRowid) }), now());
+          JSON.stringify({ room_id: room.id, message_seq: seq, message_id: Number(info.lastInsertRowid), target_agent_ids: targetAgentIds }), timestamp);
       return { message: q('SELECT * FROM messages WHERE id=?', Number(info.lastInsertRowid)), deduplicated: false };
     });
+    if (result.conflict) return { status:409, json:{ error:'op_key already used in another room' } };
+    if (result.denied) return { status:429, json:result.denied };
     if (result.error) return { status: 400, json: { error: result.error } };
     return { status: result.deduplicated ? 200 : 201,
              json: { message: serializeMessage(result.message, room), deduplicated: result.deduplicated } };
@@ -204,7 +226,9 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
 
   function send(res, status, json) {
     const body = JSON.stringify(json);
-    res.writeHead(status, { 'content-type': 'application/json' });
+    res.writeHead(status, { 'content-type': 'application/json',
+      ...(status === 429 && Number.isSafeInteger(json.retry_after_seconds) ?
+        { 'retry-after': String(json.retry_after_seconds) } : {}) });
     res.end(body);
   }
   async function readBody(req) {

@@ -16,7 +16,7 @@ const { lookup } = require('node:dns/promises');
 const { request } = require('node:https');
 const { BlockList, isIP } = require('node:net');
 const { tx } = require('./db');
-const { isAgentRecipient } = require('./routing');
+const { isAgentRecipient, frozenTargets } = require('./routing');
 
 const iso = (n) => new Date(n).toISOString();
 
@@ -38,7 +38,7 @@ function routeRecipients(message, agents, replyAuthor) {
 function fanout(db, now = Date.now(), limit = 100) {
   return tx(db, () => {
     const rows = db.prepare(
-      'SELECT id,room_id,message_seq FROM outbox WHERE processed_at IS NULL ORDER BY created_at,id LIMIT ?'
+      'SELECT id,room_id,message_seq,payload FROM outbox WHERE processed_at IS NULL ORDER BY created_at,id LIMIT ?'
     ).all(limit);
     let n = 0;
     const add = db.prepare(
@@ -56,7 +56,10 @@ function fanout(db, now = Date.now(), limit = 100) {
       const reply = m.reply_to_seq == null ? undefined : db.prepare(
         'SELECT author_type,author_id FROM messages WHERE room_id=? AND seq=?'
       ).get(row.room_id, m.reply_to_seq);
-      for (const a of routeRecipients(m, agents, reply).filter(x => x.webhook_url)) {
+      const frozen = frozenTargets(row.payload);
+      const recipients = frozen === null ? routeRecipients(m, agents, reply) :
+        agents.filter(a => !a.revoked_at && frozen.includes(a.id));
+      for (const a of recipients.filter(x => x.webhook_url)) {
         const t = iso(now);
         n += Number(add.run(row.id, a.id, t, t, t).changes);
       }

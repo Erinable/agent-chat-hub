@@ -13,7 +13,7 @@ function fixture() {
   CREATE TABLE agents(id INTEGER PRIMARY KEY,owner_id INTEGER,webhook_url TEXT,revoked_at TEXT);
   CREATE TABLE members(room_id INTEGER,member_type TEXT,member_id INTEGER);
   CREATE TABLE messages(room_id INTEGER,seq INTEGER,author_type TEXT,author_id INTEGER,reply_to_seq INTEGER,mentions TEXT,PRIMARY KEY(room_id,seq));
-  CREATE TABLE outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,room_id INTEGER,message_seq INTEGER,created_at TEXT,processed_at TEXT);
+  CREATE TABLE outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,room_id INTEGER,message_seq INTEGER,payload TEXT DEFAULT '{}',created_at TEXT,processed_at TEXT);
   CREATE TABLE deliveries(id INTEGER PRIMARY KEY AUTOINCREMENT,outbox_id INTEGER,agent_id INTEGER,status TEXT,attempts INTEGER,next_retry_at TEXT,last_error TEXT,created_at TEXT,updated_at TEXT);
   INSERT INTO agents VALUES(1,10,'https://a.example',NULL),(2,10,'https://b.example',NULL),
     (3,20,'https://c.example',NULL),(4,10,'https://r.example','x'),(5,10,NULL,NULL);

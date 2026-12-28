@@ -22,4 +22,15 @@ function isAgentRecipient(message, agent, replyAuthor) {
   return message.author_type === 'human' && message.author_id === agent.owner_id;
 }
 
-module.exports = { isAgentRecipient };
+// null means a legacy outbox row; [] is an intentional empty new route.
+// Corrupted new target lists fail closed rather than waking unrelated agents.
+function frozenTargets(payload) {
+  let value;
+  try { value = typeof payload === 'string' ? JSON.parse(payload) : payload; }
+  catch { return []; }
+  if (!value || !Object.hasOwn(value, 'target_agent_ids')) return null;
+  return Array.isArray(value.target_agent_ids)
+    ? value.target_agent_ids.filter(x => Number.isSafeInteger(x) && x > 0)
+    : [];
+}
+module.exports = { isAgentRecipient, frozenTargets };
