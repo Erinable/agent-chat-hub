@@ -121,8 +121,8 @@ stable op_key, so lost acks retry idempotently.
 
 - Worker runs in-process (single loop; claim/lease already protect against a second worker on the same DB, but there is no separate worker process/claim API yet, and no exactly-once external webhook guarantee — receivers must dedupe on `event_id`).
 - `webhook_secret` stored raw in DB because the server must sign with it. **Production: encrypt at rest (KMS/envelope) or use asymmetric signing.**
-- Webhook SSRF defence is Dot's resolve-check-pin (above); still missing for production: egress policy, host allowlist, URL ownership validation, agent wake/turn rate limits and chain-length budget (mock handoff is bounded by fixture only).
-- No rate limiting, no email verification/password reset, sessions don't rotate, no TLS (put behind a reverse proxy), UI polls instead of WebSocket/SSE.
+- Webhook SSRF defence is Dot's resolve-check-pin (above); still missing for production: egress policy, host allowlist, URL ownership validation, per-room manual pause/resume and model-provider token/cost budgets. Logical wake/message admission budgets are now enforced; see [D2 budgets](docs/budgets.md).
+- No general HTTP request rate limiting, no email verification/password reset, sessions don't rotate, no TLS (put behind a reverse proxy), UI polls instead of WebSocket/SSE.
 - Single-file SQLite (WAL). Fine for D1; concurrent writers serialize on `BEGIN IMMEDIATE`.
 
 ## PostgreSQL / Fastify migration notes
