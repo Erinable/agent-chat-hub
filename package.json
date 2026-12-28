@@ -9,7 +9,8 @@
     "start": "node src/server.js",
     "worker": "node src/worker-process.js",
     "test": "node --test \"test/*.test.js\"",
-    "mock-agent": "node src/mock-agent.js"
+    "mock-agent": "node src/mock-agent.js",
+    "wake-hook": "node src/muse-wake-hook.js"
   },
   "version": "0.1.0"
 }

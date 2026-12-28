@@ -1,0 +1,315 @@
+'use strict';
+/**
+ * Muse-side wake hook template (D4).
+ *
+ * Cheap detector only: polls GET /api/wake/probe (see docs/wake-probe.md)
+ * with the restricted probe token and asks the provider to start one worker
+ * when addressed work is pending. It never reads message content and never
+ * holds the agent's full-access credential.
+ *
+ * Semantics (frozen with Dot, Pachat seq89/92):
+ * - pending_count > 0 and a generation different from the last successfully
+ *   triggered one => trigger once. A burst (generation 17 -> 18 -> 19 while
+ *   a worker is starting/running) coalesces into that one trigger: checks
+ *   during the recovery lease do not start more workers.
+ * - There is no real worker-completion signal, so this is at-least-once,
+ *   not exactly-once: if work is still pending (unACKed) after the lease /
+ *   cooldown expires, trigger again. The worker must use stable op_keys
+ *   and ACK, which makes a duplicate start safe.
+ * - pending_count = 0 may mean the room is paused; it does not prove the
+ *   worker finished, so it never clears the triggered generation or lease.
+ * - 401, other HTTP errors, network failures and malformed responses never
+ *   advance state. A failed trigger rolls its claim back so the next check
+ *   retries instead of losing the wake.
+ * - State is persisted atomically (tmp file + rename in the same directory)
+ *   and a lock file makes concurrent hook invocations single-flight.
+ * - The probe token is read from a private file or env, sent only in the
+ *   Authorization header, and never logged or written to state.
+ *
+ * CLI:
+ *   node src/muse-wake-hook.js --probe-url URL --token-file PATH \
+ *     --state-file PATH [--interval-ms N] [--cooldown-ms N] [--once]
+ * Env equivalents: WAKE_PROBE_URL, WAKE_PROBE_TOKEN_FILE (or
+ * WAKE_PROBE_TOKEN), WAKE_HOOK_STATE, WAKE_HOOK_INTERVAL_MS,
+ * WAKE_HOOK_COOLDOWN_MS. Flags win over env; only the winning value is
+ * validated. Default trigger prints one JSON line {"event":"wake",...};
+ * set WAKE_TRIGGER_CMD to the operator's own command to run instead, with
+ * WAKE_PENDING_COUNT / WAKE_GENERATION in its environment (never the token).
+ * Plain http is accepted only for loopback (local dev); use https otherwise.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFile } = require('node:child_process');
+
+const USAGE = `Usage: node src/muse-wake-hook.js --probe-url URL --token-file PATH [options]
+
+Poll the restricted wake probe and trigger one provider worker when
+addressed work is pending. See docs/muse-integration.md.
+
+Options:
+  --probe-url URL     https://host/api/wake/probe (env WAKE_PROBE_URL;
+                      http only for loopback local dev)
+  --token-file PATH   file holding the probe token (env
+                      WAKE_PROBE_TOKEN_FILE, or WAKE_PROBE_TOKEN)
+  --state-file PATH   hook state file (env WAKE_HOOK_STATE,
+                      default ./.muse-wake-hook-state.json)
+  --interval-ms N     poll interval, >= 1000 (env WAKE_HOOK_INTERVAL_MS,
+                      default 5000)
+  --cooldown-ms N     recovery lease before re-triggering unACKed work,
+                      >= 1000 (env WAKE_HOOK_COOLDOWN_MS, default 60000)
+  --once              run a single check and exit
+  --help              show this text
+`;
+
+function isLoopback(hostname) {
+  return hostname === 'localhost' || hostname === '127.0.0.1' ||
+    hostname === '::1' || hostname === '[::1]';
+}
+
+function validateProbeUrl(raw) {
+  let url;
+  try { url = new URL(raw); } catch { throw Error('invalid probe URL'); }
+  if (url.username || url.password) throw Error('probe URL must not carry credentials');
+  if (url.protocol === 'http:' && !isLoopback(url.hostname))
+    throw Error('probe URL must be https (http only for loopback local dev)');
+  if (url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw Error('probe URL must be https (http only for loopback local dev)');
+  return url.toString();
+}
+
+function intOption(name, raw, { min, max = Number.MAX_SAFE_INTEGER }) {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max)
+    throw Error(`invalid ${name}: expected integer ${min}..${max}`);
+  return n;
+}
+
+function parseHookConfig(argv = [], env = process.env) {
+  const numeric = {
+    intervalMs: { flag: '--interval-ms', env: 'WAKE_HOOK_INTERVAL_MS', fallback: 5000, min: 1000 },
+    cooldownMs: { flag: '--cooldown-ms', env: 'WAKE_HOOK_COOLDOWN_MS', fallback: 60000, min: 1000 },
+  };
+  const raw = {};
+  for (const [key, spec] of Object.entries(numeric))
+    raw[key] = env[spec.env] === undefined
+      ? { source: spec.env, value: spec.fallback }
+      : { source: spec.env, value: env[spec.env] };
+  const cfg = {
+    probeUrl: env.WAKE_PROBE_URL,
+    tokenFile: env.WAKE_PROBE_TOKEN_FILE,
+    token: env.WAKE_PROBE_TOKEN,
+    statePath: env.WAKE_HOOK_STATE || path.join(process.cwd(), '.muse-wake-hook-state.json'),
+    once: false,
+    help: false,
+  };
+  const flagToKey = Object.fromEntries(
+    Object.entries(numeric).map(([key, spec]) => [spec.flag, key]));
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') cfg.help = true;
+    else if (arg === '--once') cfg.once = true;
+    else if (['--probe-url', '--token-file', '--state-file'].includes(arg) ||
+             Object.hasOwn(flagToKey, arg)) {
+      if (i + 1 >= argv.length) throw Error(`missing value for ${arg}`);
+      const value = argv[++i];
+      if (arg === '--probe-url') cfg.probeUrl = value;
+      else if (arg === '--token-file') cfg.tokenFile = value;
+      else if (arg === '--state-file') cfg.statePath = value;
+      else raw[flagToKey[arg]] = { source: arg, value };
+    } else throw Error(`unknown argument: ${arg} (see --help)`);
+  }
+  for (const [key, spec] of Object.entries(numeric))
+    cfg[key] = cfg.help ? spec.fallback
+      : intOption(raw[key].source, raw[key].value, spec);
+  if (!cfg.help) {
+    if (!cfg.probeUrl) throw Error('missing --probe-url (env WAKE_PROBE_URL)');
+    cfg.probeUrl = validateProbeUrl(cfg.probeUrl);
+    if (!cfg.tokenFile && !cfg.token)
+      throw Error('missing --token-file (env WAKE_PROBE_TOKEN_FILE or WAKE_PROBE_TOKEN)');
+  }
+  return cfg;
+}
+
+function readState(statePath) {
+  let text;
+  try { text = fs.readFileSync(statePath, 'utf8'); }
+  catch (e) {
+    if (e.code === 'ENOENT') return { triggeredGeneration: null, leaseUntil: 0 };
+    throw e;
+  }
+  const state = JSON.parse(text);
+  if (!state || typeof state !== 'object' ||
+      !(state.triggeredGeneration === null ||
+        Number.isSafeInteger(state.triggeredGeneration)) ||
+      !Number.isFinite(state.leaseUntil))
+    throw Error('invalid hook state file; refusing to guess');
+  return state;
+}
+
+function writeState(statePath, state) {
+  const dir = path.dirname(statePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir,
+    `.${path.basename(statePath)}.tmp-${process.pid}-${Date.now()}`);
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeSync(fd, JSON.stringify(state) + '\n');
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, statePath); // atomic on the same filesystem
+}
+
+// Cross-process single-flight: only one hook invocation checks/triggers at a
+// time for a given state file. A lock older than staleMs is presumed dead.
+async function withLock(statePath, fn, { staleMs = 120000, waitMs = 10000 } = {}) {
+  const lockPath = statePath + '.lock';
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  const deadline = Date.now() + waitMs;
+  let fd;
+  for (;;) {
+    try {
+      fd = fs.openSync(lockPath, 'wx', 0o600);
+      fs.writeSync(fd, String(process.pid));
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - fs.statSync(lockPath).mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch (e2) { if (e2.code === 'ENOENT') continue; throw e2; }
+      if (Date.now() >= deadline) return { action: 'locked' };
+      await new Promise(r => setTimeout(r, 25));
+    }
+  }
+  try { return await fn(); }
+  finally {
+    try { fs.closeSync(fd); } catch {}
+    try { fs.unlinkSync(lockPath); } catch {}
+  }
+}
+
+// config: { probeUrl, token, statePath, trigger, cooldownMs?, fetcher?,
+//           now?, logger?, timeoutMs? }
+// trigger({pending_count, generation}) must resolve truthy only when the
+// provider worker start is confirmed; throw / resolve falsy on failure.
+function createWakeHook(config) {
+  const probeUrl = validateProbeUrl(config.probeUrl);
+  const cooldownMs = config.cooldownMs ?? 60000;
+  const fetcher = config.fetcher ?? fetch;
+  const now = config.now ?? Date.now;
+  const log = config.logger ?? ((obj) => console.log(JSON.stringify(obj)));
+  if (!config.token) throw Error('missing probe token');
+  if (typeof config.trigger !== 'function') throw Error('missing trigger callback');
+
+  async function checkOnce() {
+    return withLock(config.statePath, async () => {
+      const before = readState(config.statePath);
+      let res;
+      try {
+        res = await fetcher(probeUrl, {
+          method: 'GET',
+          headers: { authorization: 'Bearer ' + config.token },
+          redirect: 'error',
+          signal: AbortSignal.timeout(config.timeoutMs ?? 10000),
+        });
+      } catch {
+        log({ event: 'probe_error', kind: 'network' });
+        return { action: 'error', kind: 'network' };
+      }
+      if (res.status === 401) {
+        log({ event: 'probe_error', kind: 'unauthorized' });
+        return { action: 'error', kind: 'unauthorized', status: 401 };
+      }
+      if (!res.ok) {
+        log({ event: 'probe_error', kind: 'http', status: res.status });
+        return { action: 'error', kind: 'http', status: res.status };
+      }
+      let body;
+      try { body = await res.json(); } catch { body = null; }
+      if (!body || !Number.isSafeInteger(body.pending_count) ||
+          body.pending_count < 0 || !Number.isSafeInteger(body.generation) ||
+          body.generation < 0) {
+        log({ event: 'probe_error', kind: 'invalid_response' });
+        return { action: 'error', kind: 'invalid_response' };
+      }
+      const { pending_count, generation } = body;
+      if (pending_count === 0) {
+        // May be a paused room, not a finished worker: keep state as-is.
+        return { action: 'idle', pending_count, generation };
+      }
+      const t = now();
+      if (generation === before.triggeredGeneration && t < before.leaseUntil) {
+        // Burst coalescing / single-flight: a worker was already asked for
+        // this generation and the recovery lease has not expired.
+        return { action: 'coalesced', pending_count, generation };
+      }
+      // Claim the lease before triggering so a crash mid-trigger cannot
+      // double-start within the cooldown; roll back on confirmed failure.
+      const claimed = { triggeredGeneration: generation, leaseUntil: t + cooldownMs };
+      writeState(config.statePath, claimed);
+      let confirmed;
+      try {
+        confirmed = await config.trigger({ pending_count, generation });
+      } catch { confirmed = false; }
+      if (!confirmed) {
+        writeState(config.statePath, before);
+        log({ event: 'trigger_failed', pending_count, generation });
+        return { action: 'trigger_failed', pending_count, generation };
+      }
+      log({ event: 'wake_triggered', pending_count, generation });
+      return { action: 'triggered', pending_count, generation };
+    });
+  }
+  return { checkOnce };
+}
+
+function defaultTrigger(env = process.env) {
+  const cmd = env.WAKE_TRIGGER_CMD;
+  if (!cmd) {
+    return async ({ pending_count, generation }) => {
+      console.log(JSON.stringify({ event: 'wake', pending_count, generation }));
+      return true;
+    };
+  }
+  return ({ pending_count, generation }) => new Promise((resolve) => {
+    execFile('/bin/sh', ['-c', cmd], {
+      env: {
+        ...env,
+        WAKE_PENDING_COUNT: String(pending_count),
+        WAKE_GENERATION: String(generation),
+      },
+      timeout: 30000,
+    }, (err) => resolve(!err));
+  });
+}
+
+async function main(argv = process.argv.slice(2), env = process.env) {
+  const cfg = parseHookConfig(argv, env);
+  if (cfg.help) { console.log(USAGE); return 0; }
+  const token = cfg.tokenFile
+    ? fs.readFileSync(cfg.tokenFile, 'utf8').trim()
+    : cfg.token;
+  if (!token) throw Error('probe token is empty');
+  const hook = createWakeHook({
+    probeUrl: cfg.probeUrl,
+    token,
+    statePath: cfg.statePath,
+    cooldownMs: cfg.cooldownMs,
+    trigger: defaultTrigger(env),
+  });
+  for (;;) {
+    const result = await hook.checkOnce();
+    if (cfg.once) return result.action === 'error' ? 1 : 0;
+    await new Promise(r => setTimeout(r, cfg.intervalMs));
+  }
+}
+
+if (require.main === module) {
+  main().then(
+    code => { process.exitCode = code; },
+    err => { console.error('error: ' + err.message); process.exitCode = 1; });
+}
+
+module.exports = { parseHookConfig, validateProbeUrl, createWakeHook, readState };
