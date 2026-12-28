@@ -1,14 +1,17 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync, readFileSync, existsSync } = require('node:fs');
+const { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } =
+  require('node:fs');
+const { spawn } = require('node:child_process');
+const http = require('node:http');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { parseHookConfig, validateProbeUrl, createWakeHook, readState } =
   require('../src/muse-wake-hook');
 const { createApp } = require('../src/server');
 
-function fixture({ cooldownMs = 60000 } = {}) {
+function fixture({ cooldownMs = 60000, retryBaseMs = 5000 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'wake-hook-'));
   const statePath = join(dir, 'state.json');
   let clock = 1_000_000;
@@ -21,6 +24,7 @@ function fixture({ cooldownMs = 60000 } = {}) {
     token: 'wkp_test-token-never-logged',
     statePath,
     cooldownMs,
+    retryBaseMs,
     now: () => clock,
     logger: (o) => logs.push(o),
     fetcher: async (url, opts) => {
@@ -41,6 +45,19 @@ function fixture({ cooldownMs = 60000 } = {}) {
     setRaw: (r) => { response = r; },
     advance: (ms) => { clock += ms; },
     setTrigger: (fn) => { triggerImpl = fn; },
+    // A fresh hook instance on the same state file, as after a restart.
+    restart: () => createWakeHook({
+      probeUrl: 'https://example.test/api/wake/probe',
+      token: 'wkp_test-token-never-logged',
+      statePath, cooldownMs, retryBaseMs,
+      now: () => clock, logger: (o) => logs.push(o),
+      fetcher: async () => ({
+        status: response.status,
+        ok: response.status >= 200 && response.status < 300,
+        json: async () => response.body,
+      }),
+      trigger: (ev) => triggerImpl(ev),
+    }),
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -50,15 +67,18 @@ test('triggers once per generation; burst coalesces during lease, no 5s restarts
   try {
     f.set(1, 17);
     assert.equal((await f.hook.checkOnce()).action, 'triggered');
-    // Burst 17 -> 18 -> 19 while the worker runs: generation moved, but the
-    // first check after the burst sees only the latest; checks inside the
-    // lease for the already-triggered generation do not restart.
-    f.set(3, 19);
-    assert.equal((await f.hook.checkOnce()).action, 'triggered');
-    for (let i = 0; i < 5; i++) {
+    // Burst 17 -> 18 -> 19 while the worker runs: every check inside the
+    // lease coalesces, whatever the generation, so one launch total.
+    for (const [pending, generation] of [[2, 18], [3, 19], [3, 19]]) {
       f.advance(5000);
+      f.set(pending, generation);
       assert.equal((await f.hook.checkOnce()).action, 'coalesced');
     }
+    assert.deepEqual(f.triggers.map(t => t.generation), [17]);
+    // After the lease expires, still-pending work triggers the latest
+    // generation exactly once more.
+    f.advance(60000);
+    assert.equal((await f.hook.checkOnce()).action, 'triggered');
     assert.deepEqual(f.triggers.map(t => t.generation), [17, 19]);
   } finally { f.cleanup(); }
 });
@@ -108,30 +128,66 @@ test('401, HTTP, network and malformed responses never advance state', async () 
       assert.equal((await f.hook.checkOnce()).action, 'error');
       assert.deepEqual(readState(f.statePath), before);
     }
-    // State intact: same generation still coalesced, next generation fires.
+    // State intact: inside the lease every generation coalesces; after
+    // expiry the latest pending generation fires.
     f.set(1, 3);
     assert.equal((await f.hook.checkOnce()).action, 'coalesced');
     f.set(1, 4);
+    assert.equal((await f.hook.checkOnce()).action, 'coalesced');
+    f.advance(60001);
     assert.equal((await f.hook.checkOnce()).action, 'triggered');
   } finally { f.cleanup(); }
 });
 
-test('trigger failure rolls the claim back so the next check retries', async () => {
+test('confirmed not-started backs off bounded; no hot loop', async () => {
   const f = fixture();
   try {
     let attempts = 0;
-    f.setTrigger(async () => { attempts++; return attempts > 1; });
+    f.setTrigger(async () => { attempts++; return attempts > 2; });
     f.set(1, 9);
+    const first = await f.hook.checkOnce();
+    assert.equal(first.action, 'trigger_failed');
+    assert.equal(first.kind, 'not_started');
+    // Immediate polls do not relaunch; backoff grows 5s, then 10s.
+    assert.equal((await f.hook.checkOnce()).action, 'backoff');
+    f.advance(4999);
+    assert.equal((await f.hook.checkOnce()).action, 'backoff');
+    assert.equal(attempts, 1);
+    f.advance(1);
     assert.equal((await f.hook.checkOnce()).action, 'trigger_failed');
-    assert.deepEqual(readState(f.statePath),
-      { triggeredGeneration: null, leaseUntil: 0 });
-    assert.equal((await f.hook.checkOnce()).action, 'triggered');
+    f.advance(9999);
+    assert.equal((await f.hook.checkOnce()).action, 'backoff');
     assert.equal(attempts, 2);
-    // Throwing trigger behaves the same.
-    f.setTrigger(async () => { throw Error('start lost'); });
+    f.advance(1);
+    assert.equal((await f.hook.checkOnce()).action, 'triggered');
+    assert.equal(attempts, 3);
+    assert.equal(readState(f.statePath).failures, 0);
+  } finally { f.cleanup(); }
+});
+
+test('ambiguous start (accepted, response lost) retains claim across polls and restart', async () => {
+  const f = fixture();
+  try {
+    let launches = 0;
+    f.setTrigger(async () => { launches++; throw Error('response lost'); });
     f.set(1, 10);
-    assert.equal((await f.hook.checkOnce()).action, 'trigger_failed');
-    assert.equal(readState(f.statePath).triggeredGeneration, 9);
+    const first = await f.hook.checkOnce();
+    assert.equal(first.action, 'trigger_failed');
+    assert.equal(first.kind, 'ambiguous');
+    // Successive 5s polls and a hook restart must not relaunch: the
+    // pre-launch claim/cooldown was persisted before the attempt.
+    for (let i = 0; i < 3; i++) {
+      f.advance(5000);
+      assert.equal((await f.hook.checkOnce()).action, 'coalesced');
+    }
+    assert.equal((await f.restart().checkOnce()).action, 'coalesced');
+    assert.equal(launches, 1);
+    // Eventual recovery: lease expires, work still pending (worker exited
+    // before ACK), exactly one more launch.
+    f.setTrigger(async (ev) => { launches++; f.triggers.push(ev); return true; });
+    f.advance(60000);
+    assert.equal((await f.restart().checkOnce()).action, 'triggered');
+    assert.equal(launches, 2);
   } finally { f.cleanup(); }
 });
 
@@ -237,6 +293,64 @@ test('end to end against the real server wake probe', async () => {
     assert.equal(triggers.length, 1);
   } finally {
     await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI trigger child does not inherit probe token or hook config (env and file variants)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wake-hook-cli-'));
+  const probe = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ pending_count: 1, generation: 5 }));
+  });
+  await new Promise(r => probe.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${probe.address().port}/api/wake/probe`;
+  const script = join(dir, 'check-env.js');
+  writeFileSync(script, `
+    const fs = require('node:fs');
+    const names = ['WAKE_PROBE_TOKEN', 'WAKE_PROBE_TOKEN_FILE',
+      'WAKE_PROBE_URL', 'WAKE_HOOK_STATE', 'WAKE_TRIGGER_CMD',
+      'UNRELATED_SECRET', 'WAKE_PENDING_COUNT', 'WAKE_GENERATION'];
+    const seen = Object.fromEntries(names.map(n => [n, n in process.env]));
+    fs.writeFileSync(process.argv[2], JSON.stringify(seen));
+  `);
+  const runCli = (extraEnv, args) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath,
+      [join(__dirname, '..', 'src', 'muse-wake-hook.js'), '--once', ...args],
+      { env: { PATH: process.env.PATH, ...extraEnv },
+        stdio: ['ignore', 'pipe', 'pipe'] });
+    let err = '';
+    child.stderr.on('data', d => { err += d; });
+    child.on('error', reject);
+    child.on('close', code => resolve({ code, err }));
+  });
+  try {
+    for (const variant of ['env', 'file']) {
+      const out = join(dir, variant + '.json');
+      const tokenFile = join(dir, 'token.txt');
+      writeFileSync(tokenFile, 'wkp_synthetic-cli-token\n', { mode: 0o600 });
+      const { code, err } = await runCli({
+        WAKE_PROBE_URL: url,
+        WAKE_PROBE_TOKEN: 'wkp_synthetic-cli-token',
+        WAKE_PROBE_TOKEN_FILE: tokenFile,
+        WAKE_HOOK_STATE: join(dir, variant + '-state.json'),
+        WAKE_TRIGGER_CMD: `${process.execPath} ${script} ${out}`,
+        UNRELATED_SECRET: 'synthetic-unrelated',
+      }, variant === 'file' ? ['--token-file', tokenFile] : []);
+      assert.equal(code, 0, err);
+      assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), {
+        WAKE_PROBE_TOKEN: false,
+        WAKE_PROBE_TOKEN_FILE: false,
+        WAKE_PROBE_URL: false,
+        WAKE_HOOK_STATE: false,
+        WAKE_TRIGGER_CMD: false,
+        UNRELATED_SECRET: false,
+        WAKE_PENDING_COUNT: true,
+        WAKE_GENERATION: true,
+      }, variant);
+    }
+  } finally {
+    await new Promise(r => probe.close(r));
     rmSync(dir, { recursive: true, force: true });
   }
 });

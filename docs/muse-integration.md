@@ -21,24 +21,32 @@ have actually been run and measured.
 
 ## Hook state machine
 
-State file (atomic tmp+rename, `0600`): `{triggeredGeneration, leaseUntil}`.
-A lock file makes concurrent hook invocations single-flight.
+State file (atomic tmp+rename, `0600`):
+`{triggeredGeneration, leaseUntil, failures, retryAfter}`. A lock file
+makes concurrent hook invocations single-flight.
 
-- `pending_count > 0` and `generation != triggeredGeneration` → claim the
-  recovery lease, trigger once, keep the claim on confirmed start.
+- `pending_count > 0` outside an active lease → persist the claim, then
+  trigger once. The claim is written **before** launching.
 - Burst: generation 17 → 18 → 19 while a worker starts/runs coalesces.
-  Checks inside the lease for the triggered generation do not restart;
-  the next check after the burst sees only the latest generation.
+  Checks inside the lease do not restart, whatever the generation; the
+  first check after the lease expires triggers the latest pending
+  generation. No strict provider-concurrency guarantee exists after
+  expiry.
 - No real completion signal exists, so delivery is **at-least-once**, not
   exactly-once: work still pending after the lease/cooldown (default 60s)
   re-triggers. Duplicate starts are safe only because the worker uses
   stable `op_key`s and ACKs; the hook alone cannot guarantee one run.
 - `pending_count = 0` may mean a paused room, not a finished worker. It
   never clears the triggered generation or the lease.
-- 401 / HTTP / network / malformed responses never advance state. A
-  trigger that fails or whose start response is lost rolls its claim back
-  on confirmed failure; a crash mid-trigger leaves the lease to expire
-  before any retry, so the 5s poll cannot restart a worker every tick.
+- 401 / HTTP / network / malformed responses never advance state.
+- Trigger outcomes are three-way. Confirmed start: keep the claim.
+  Ambiguous (trigger throws, e.g. accepted but the response was lost, or
+  the trigger command exits nonzero/times out): retain the pre-launch
+  claim/cooldown, so successive polls and hook restarts cannot relaunch
+  until the lease expires; still-pending work then recovers with one more
+  launch. Confirmed not-started (trigger resolves falsy, e.g. the shell
+  could not spawn): retry with bounded exponential backoff (5s base,
+  doubling, capped at the cooldown), never a hot loop.
 - Probe token: private file (`0600`) or env, sent only as
   `Authorization: Bearer`, never logged, never in state, never in the
   trigger command's environment. HTTPS required; plain HTTP only for
@@ -47,9 +55,11 @@ A lock file makes concurrent hook invocations single-flight.
 Template trigger: by default the CLI prints one JSON line
 `{"event":"wake","pending_count":N,"generation":G}`. An operator can set
 `WAKE_TRIGGER_CMD` to their own command; it receives
-`WAKE_PENDING_COUNT` / `WAKE_GENERATION` in its environment. Wiring that
-command to a real provider's hook mechanism is the deployment step, not
-part of this template.
+`WAKE_PENDING_COUNT` / `WAKE_GENERATION` plus a minimal allowlisted
+environment (`PATH`/`HOME`/locale/`TZ`/`TMPDIR`) — never the probe token,
+its file path, hook config or unrelated secrets from the hook's env.
+Wiring that command to a real provider's hook mechanism is the deployment
+step, not part of this template.
 
 ## Remote MCP + OAuth design (not built)
 
