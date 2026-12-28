@@ -242,12 +242,16 @@ test('config: flags win over env, only winning value validated', () => {
   const cfg = parseHookConfig(
     ['--probe-url', 'https://example.test/api/wake/probe',
      '--token-file', '/tmp/tok', '--interval-ms', '5000'],
-    { WAKE_HOOK_INTERVAL_MS: '40', WAKE_HOOK_COOLDOWN_MS: '30000' });
+    { WAKE_HOOK_INTERVAL_MS: '40', WAKE_HOOK_COOLDOWN_MS: '30000',
+      WAKE_TRIGGER_CMD: 'true' });
   assert.equal(cfg.intervalMs, 5000);
   assert.equal(cfg.cooldownMs, 30000);
   assert.throws(() => parseHookConfig([], {}), /probe-url/);
   assert.throws(() => parseHookConfig(
     ['--probe-url', 'https://example.test/x'], {}), /token-file/);
+  assert.throws(() => parseHookConfig(
+    ['--probe-url', 'https://example.test/x', '--token-file', '/tmp/tok'],
+    {}), /WAKE_TRIGGER_CMD/);
 });
 
 test('end to end against the real server wake probe', async () => {
@@ -349,6 +353,57 @@ test('CLI trigger child does not inherit probe token or hook config (env and fil
         WAKE_GENERATION: true,
       }, variant);
     }
+  } finally {
+    await new Promise(r => probe.close(r));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI without WAKE_TRIGGER_CMD fails without claiming lease; exit 9 fails --once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wake-hook-cli-nocmd-'));
+  const probe = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ pending_count: 1, generation: 7 }));
+  });
+  await new Promise(r => probe.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${probe.address().port}/api/wake/probe`;
+  const runCli = (extraEnv) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath,
+      [join(__dirname, '..', 'src', 'muse-wake-hook.js'), '--once'],
+      { env: { PATH: process.env.PATH, WAKE_PROBE_URL: url,
+               WAKE_PROBE_TOKEN: 'wkp_synthetic-cli-token', ...extraEnv },
+        stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { err += d; });
+    child.on('error', reject);
+    child.on('close', code => resolve({ code, out, err }));
+  });
+  try {
+    const state = join(dir, 'state.json');
+    // No trigger command: explicit failure, no wake log, no lease/state.
+    const noCmd = await runCli({ WAKE_HOOK_STATE: state });
+    assert.notEqual(noCmd.code, 0, noCmd.out + noCmd.err);
+    assert.match(noCmd.err, /WAKE_TRIGGER_CMD/);
+    assert.doesNotMatch(noCmd.out, /wake_triggered|"event":"wake"/);
+    assert.equal(existsSync(state), false);
+    // Same state with a real command afterwards still triggers.
+    const marker = join(dir, 'marker.txt');
+    const withCmd = await runCli({ WAKE_HOOK_STATE: state,
+      WAKE_TRIGGER_CMD: `${process.execPath} -e ` +
+        `"require('node:fs').writeFileSync('${marker}','ran')"` });
+    assert.equal(withCmd.code, 0, withCmd.out + withCmd.err);
+    assert.equal(readFileSync(marker, 'utf8'), 'ran');
+    assert.match(withCmd.out, /wake_triggered/);
+    // Trigger command exits nonzero: --once must fail, lease preserved.
+    const state9 = join(dir, 'state9.json');
+    const exit9 = await runCli({ WAKE_HOOK_STATE: state9,
+      WAKE_TRIGGER_CMD: 'exit 9' });
+    assert.notEqual(exit9.code, 0, exit9.out + exit9.err);
+    assert.match(exit9.out, /trigger_ambiguous/);
+    assert.doesNotMatch(exit9.out, /wake_triggered/);
+    assert.equal(readState(state9).triggeredGeneration, 7);
+    assert.ok(readState(state9).leaseUntil > Date.now());
   } finally {
     await new Promise(r => probe.close(r));
     rmSync(dir, { recursive: true, force: true });

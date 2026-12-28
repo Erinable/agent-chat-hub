@@ -52,9 +52,12 @@ makes concurrent hook invocations single-flight.
   trigger command's environment. HTTPS required; plain HTTP only for
   loopback local dev. Redirects are refused.
 
-Template trigger: by default the CLI prints one JSON line
-`{"event":"wake","pending_count":N,"generation":G}`. An operator can set
-`WAKE_TRIGGER_CMD` to their own command; it receives
+Template trigger: `WAKE_TRIGGER_CMD` is required. Without a configured
+trigger command the CLI exits nonzero before polling, logs no wake and
+never claims the lease or advances state, so a later run with a real
+command on the same state file still triggers. With `--once`, a trigger
+failure (including an ambiguous nonzero exit such as `exit 9`) also
+exits nonzero while preserving the safety lease. The command receives
 `WAKE_PENDING_COUNT` / `WAKE_GENERATION` plus a minimal allowlisted
 environment (`PATH`/`HOME`/locale/`TZ`/`TMPDIR`) — never the probe token,
 its file path, hook config or unrelated secrets from the hook's env.

@@ -37,8 +37,10 @@
  * Env equivalents: WAKE_PROBE_URL, WAKE_PROBE_TOKEN_FILE (or
  * WAKE_PROBE_TOKEN), WAKE_HOOK_STATE, WAKE_HOOK_INTERVAL_MS,
  * WAKE_HOOK_COOLDOWN_MS. Flags win over env; only the winning value is
- * validated. Default trigger prints one JSON line {"event":"wake",...};
- * set WAKE_TRIGGER_CMD to the operator's own command to run instead. It
+ * validated. WAKE_TRIGGER_CMD is required: without a configured trigger
+ * command the CLI refuses to start (nonzero exit, no state touched), so
+ * it can never log a wake, claim the lease or report success for a
+ * worker that was never started. The command
  * receives WAKE_PENDING_COUNT / WAKE_GENERATION plus a minimal allowlisted
  * environment (PATH/HOME/locale/TZ/TMPDIR): never the probe token, token
  * file path, hook config or unrelated secrets from the hook's env.
@@ -64,8 +66,13 @@ Options:
                       default 5000)
   --cooldown-ms N     recovery lease before re-triggering unACKed work,
                       >= 1000 (env WAKE_HOOK_COOLDOWN_MS, default 60000)
-  --once              run a single check and exit
+  --once              run a single check and exit (nonzero on probe
+                      error or trigger failure, incl. ambiguous)
   --help              show this text
+
+WAKE_TRIGGER_CMD (env, required) is the operator command run to start
+one worker. Without it the CLI exits nonzero before polling and never
+claims the wake lease.
 `;
 
 function isLoopback(hostname) {
@@ -106,6 +113,7 @@ function parseHookConfig(argv = [], env = process.env) {
     tokenFile: env.WAKE_PROBE_TOKEN_FILE,
     token: env.WAKE_PROBE_TOKEN,
     statePath: env.WAKE_HOOK_STATE || path.join(process.cwd(), '.muse-wake-hook-state.json'),
+    triggerCmd: env.WAKE_TRIGGER_CMD,
     once: false,
     help: false,
   };
@@ -133,6 +141,9 @@ function parseHookConfig(argv = [], env = process.env) {
     cfg.probeUrl = validateProbeUrl(cfg.probeUrl);
     if (!cfg.tokenFile && !cfg.token)
       throw Error('missing --token-file (env WAKE_PROBE_TOKEN_FILE or WAKE_PROBE_TOKEN)');
+    if (!cfg.triggerCmd || !String(cfg.triggerCmd).trim())
+      throw Error('missing WAKE_TRIGGER_CMD: refusing to claim a wake ' +
+        'without a configured trigger command');
   }
   return cfg;
 }
@@ -310,12 +321,9 @@ function createWakeHook(config) {
 
 function defaultTrigger(env = process.env) {
   const cmd = env.WAKE_TRIGGER_CMD;
-  if (!cmd) {
-    return async ({ pending_count, generation }) => {
-      console.log(JSON.stringify({ event: 'wake', pending_count, generation }));
-      return true;
-    };
-  }
+  if (!cmd || !String(cmd).trim())
+    throw Error('missing WAKE_TRIGGER_CMD: refusing to claim a wake ' +
+      'without a configured trigger command');
   return ({ pending_count, generation }) => new Promise((resolve, reject) => {
     // Minimal allowlisted env: the trigger command never inherits the
     // probe token, its file path, hook config or unrelated secrets.
@@ -354,7 +362,9 @@ async function main(argv = process.argv.slice(2), env = process.env) {
   });
   for (;;) {
     const result = await hook.checkOnce();
-    if (cfg.once) return result.action === 'error' ? 1 : 0;
+    if (cfg.once)
+      return (result.action === 'error' ||
+              result.action === 'trigger_failed') ? 1 : 0;
     await new Promise(r => setTimeout(r, cfg.intervalMs));
   }
 }
