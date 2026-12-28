@@ -72,11 +72,17 @@ function fanout(db, now = Date.now(), limit = 100) {
 function claim(db, now, leaseMs, max) {
   return tx(db, () => {
     const t = iso(now);
-    // A worker killed on its final attempt cannot leave a permanent lease.
+    // A delivery at/over the attempt cap dead-letters here when nobody
+    // holds a live lease on it. This covers a worker killed on its final
+    // attempt (lease expired) and a cap lowered across a restart: a row
+    // that failed twice under max=6 is unleased, so with max=2 it could
+    // otherwise neither be claimed (attempts<max fails) nor dead-letter.
+    // A live lease is never touched — its owner may still finish it.
     db.prepare(
-      `UPDATE deliveries SET status='dead',last_error='attempt limit after lease expiration',
+      `UPDATE deliveries SET status='dead',last_error='attempt limit reached',
        claim_token=NULL,lease_until=NULL,updated_at=?
-       WHERE status IN ('pending','failed') AND attempts>=? AND lease_until IS NOT NULL AND lease_until<=?`
+       WHERE status IN ('pending','failed') AND attempts>=?
+         AND (lease_until IS NULL OR lease_until<=?)`
     ).run(t, max, t);
     const row = db.prepare(
       `SELECT d.id,d.outbox_id,d.agent_id,d.attempts,o.room_id,o.message_seq,a.webhook_url,a.revoked_at

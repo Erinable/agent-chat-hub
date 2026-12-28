@@ -72,6 +72,14 @@ test('worker CLI config: defaults, env, flags win, invalid rejected', () => {
   assert.throws(() => parseWorkerConfig(['--db', ':memory:'], {}), /real DB file/);
   assert.throws(() => parseWorkerConfig([], { WORKER_BATCH: '0' }), /invalid WORKER_BATCH/);
   assert.equal(parseWorkerConfig(['--help'], {}).help, true);
+  // Flags win: only the winning value is validated, so an invalid env
+  // value overridden by a flag must not reject the command.
+  assert.equal(
+    parseWorkerConfig(['--interval-ms', '100'], { WORKER_INTERVAL_MS: '40' }).intervalMs, 100);
+  assert.equal(
+    parseWorkerConfig(['--batch', '5'], { WORKER_BATCH: '0' }).batch, 5);
+  assert.throws(() => parseWorkerConfig(['--interval-ms', '40'],
+    { WORKER_INTERVAL_MS: '250' }), /invalid --interval-ms/);
 });
 
 test('server worker mode: in-process default, external disables, invalid fails fast', () => {
@@ -135,6 +143,44 @@ test('runner batch cap and re-entrancy guard', async (t) => {
   release();
   assert.deepEqual(await running, { skipped: false, fannedOut: 3, processed: 2 });
   assert.deepEqual(await runner.runOnce(), { skipped: false, fannedOut: 0, processed: 1 });
+});
+
+test('runner stop mid-batch: in-flight finishes, next stays queued for restart', async (t) => {
+  const { dbPath, api, owner, agent, room } = await setup(t);
+  for (let i = 1; i <= 2; i++)
+    assert.equal((await api('POST', `/api/rooms/${room.id}/messages`, owner.token,
+      { text: 'm' + i, op_key: 'm' + i, mentions: ['agent:' + agent.agent.id] })).status, 201);
+  const workerDb = openDb(dbPath);
+  t.after(() => { try { workerDb.close(); } catch {} });
+  migrateWorker(workerDb);
+  let release, entered;
+  const gate = new Promise((r) => { release = r; });
+  const inFlight = new Promise((r) => { entered = r; });
+  const sent = [];
+  const runner = createWorkerRunner({
+    db: workerDb, secretFor: () => agent.webhook_secret,
+    deliver: async (_url, event) => { sent.push(event.message_seq); entered(); await gate; },
+    logger: () => {},
+  });
+  const running = runner.runOnce();
+  await inFlight; // first delivery claimed and in flight
+  const stopping = runner.stop();
+  release();
+  assert.deepEqual(await running, { skipped: false, fannedOut: 2, processed: 1 });
+  await stopping;
+  assert.deepEqual(sent, [1]);
+  const rows = workerDb.prepare(
+    'SELECT status,attempts,lease_until FROM deliveries ORDER BY id').all();
+  assert.deepEqual(rows.map((r) => [r.status, r.attempts, r.lease_until]),
+    [['sent', 1, null], ['pending', 0, null]]);
+  // Restart (fresh runner, as a new process would) sends the remainder.
+  const restarted = createWorkerRunner({
+    db: workerDb, secretFor: () => agent.webhook_secret,
+    deliver: async (_url, event) => { sent.push(event.message_seq); },
+    logger: () => {},
+  });
+  assert.deepEqual(await restarted.runOnce(), { skipped: false, fannedOut: 0, processed: 1 });
+  assert.deepEqual(sent, [1, 2]);
 });
 
 test('spawned worker process --once delivers signed webhook and exits 0', async (t) => {
@@ -202,4 +248,60 @@ test('spawned worker: --help exits 0, bad flag exits 1, SIGTERM stops cleanly', 
   const code = await new Promise((r) => child.on('exit', r));
   assert.equal(code, 0);
   assert.match(out, /worker_stopped/);
+});
+
+test('spawned worker SIGTERM mid-batch sends no further delivery; restart sends it', async (t) => {
+  const received = [];
+  let firstSeen;
+  const firstRequest = new Promise((r) => { firstSeen = r; });
+  const receiver = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      received.push(JSON.parse(body));
+      firstSeen();
+      // Delay every response so SIGTERM lands while delivery 1 is in flight.
+      setTimeout(() => { res.writeHead(200); res.end('ok'); }, 500);
+    });
+  });
+  await new Promise((r) => receiver.listen(0, '127.0.0.1', r));
+  t.after(() => receiver.close());
+  const hook = `http://127.0.0.1:${receiver.address().port}/hook`;
+
+  process.env.ALLOW_PRIVATE_WEBHOOKS = '1'; // creation-time check, local fixture only
+  let ctx;
+  try { ctx = await setup(t, hook); } finally { delete process.env.ALLOW_PRIVATE_WEBHOOKS; }
+  const { dbPath, api, owner, agent, room } = ctx;
+  for (let i = 1; i <= 2; i++)
+    assert.equal((await api('POST', `/api/rooms/${room.id}/messages`, owner.token,
+      { text: 'm' + i, op_key: 'm' + i, mentions: ['agent:' + agent.agent.id] })).status, 201);
+
+  const child = spawn(process.execPath,
+    [WORKER_CLI, '--db', dbPath, '--interval-ms', '100', '--allow-private-webhooks'],
+    { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '', err = '';
+  child.stdout.on('data', (c) => { out += c; });
+  child.stderr.on('data', (c) => { err += c; });
+  await Promise.race([firstRequest, new Promise((_, reject) =>
+    setTimeout(() => reject(Error('no first delivery: ' + out + err)), 10000))]);
+  child.kill('SIGTERM');
+  const code = await new Promise((r) => child.on('exit', r));
+  assert.equal(code, 0, err);
+  assert.match(out, /worker_stopped/);
+  // In-flight delivery finished; the second was never claimed.
+  assert.deepEqual(received.map((e) => e.message_seq), [1]);
+
+  const again = await new Promise((resolve, reject) => {
+    const p = spawn(process.execPath,
+      [WORKER_CLI, '--db', dbPath, '--once', '--allow-private-webhooks'],
+      { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    p.stdout.on('data', (c) => { stdout += c; });
+    p.stderr.on('data', (c) => { stderr += c; });
+    p.on('error', reject);
+    p.on('exit', (status) => resolve({ status, stdout, stderr }));
+  });
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(received.map((e) => e.message_seq), [1, 2]);
+  assert.notEqual(received[0].event_id, received[1].event_id);
 });

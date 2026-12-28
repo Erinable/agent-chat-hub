@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync } = require('node:fs');
+const { mkdtempSync, rmSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createApp } = require('../src/server');
@@ -111,14 +111,15 @@ test('pause after claim but before send releases lease without using an attempt'
 test('restart preserves pause, frozen routing and daily reservation; legacy future ACK repaired once',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'agent-chat-controls-')), file=join(dir,'state.db');
   try{
-    let ids, ownerToken, agentToken;
-    await setup(async({app,owner,a,room,pause,msg})=>{
-      assert.equal((await msg(owner.token,'seed',['agent:'+a.agent.id])).status,201);
+    let ids, ownerToken, agentToken, bToken;
+    await setup(async({app,owner,a,b,room,pause,msg})=>{
+      // Owner broadcast (no mentions): frozen targets are A and B.
+      assert.equal((await msg(owner.token,'seed')).status,201);
       ids={room:room.id,agent:a.agent.id};
-      ownerToken=owner.token;agentToken=a.token;
+      ownerToken=owner.token;agentToken=a.token;bToken=b.token;
       await pause(owner.token,true);
     },file);
-    const reopened=createApp({dbPath:file,workerIntervalMs:0,budget:{maxRoomWakeTargetsPerDay:1}});
+    const reopened=createApp({dbPath:file,workerIntervalMs:0,budget:{maxRoomWakeTargetsPerDay:2}});
     try {
       const base='http://127.0.0.1:'+await reopened.listen(0);
       const api=async(method,path,token,body)=>{
@@ -129,16 +130,21 @@ test('restart preserves pause, frozen routing and daily reservation; legacy futu
       assert.ok((await api('GET','/api/inbox',agentToken)).json.rooms[0].paused_at);
       assert.equal((await api('POST',prefix+'/pause',ownerToken,{paused:false})).status,200);
       assert.equal((await api('GET','/api/inbox',agentToken)).json.rooms[0].pending_for_me,1);
+      assert.equal((await api('GET','/api/inbox',bToken)).json.rooms[0].pending_for_me,1);
+      assert.equal((await api('GET',prefix+'/messages?after=0',agentToken)).json.messages[0].addressed_to_me,true);
+      assert.equal((await api('GET',prefix+'/messages?after=0',bToken)).json.messages[0].addressed_to_me,true);
       const c=(await api('POST','/api/agents',ownerToken,{name:'C'})).json;
       assert.equal((await api('POST',prefix+'/members',ownerToken,{agent_id:c.agent.id})).status,201);
+      // Late joiner C sees history but the frozen broadcast never targets it.
       assert.equal((await api('GET',prefix+'/messages?after=0',c.token)).json.messages[0].addressed_to_me,false);
+      assert.equal((await api('GET','/api/inbox',c.token)).json.rooms[0].pending_for_me,0);
       const denied=await api('POST',prefix+'/messages',ownerToken,{text:'another',op_key:'another',mentions:['agent:'+c.agent.id]});
       assert.equal(denied.status,429);assert.equal(denied.json.code,'room_wake_budget');
       await api('POST',prefix+'/pause',ownerToken,{paused:true});
     } finally{await reopened.close();}
     let db=openDb(file);
     assert.ok(db.prepare('SELECT paused_at FROM rooms WHERE id=?').get(ids.room).paused_at);
-    assert.equal(db.prepare("SELECT json_array_length(payload,'$.target_agent_ids') n FROM outbox").get().n,1);
+    assert.equal(db.prepare("SELECT json_array_length(payload,'$.target_agent_ids') n FROM outbox").get().n,2);
     // Emulate pre-pause schema & invalid future ACK; migration should replay.
     db.prepare('UPDATE read_cursors SET last_acked_seq=99999 WHERE room_id=? AND member_type=? AND member_id=?').run(ids.room,'agent',ids.agent);
     db.exec('ALTER TABLE rooms DROP COLUMN paused_at');db.close();
@@ -148,4 +154,10 @@ test('restart preserves pause, frozen routing and daily reservation; legacy futu
     assert.equal(db.prepare('SELECT count(*) n FROM messages').get().n,1);
     db.close();
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('unpaused UI label claims dispatch allowed, not worker health',()=>{
+  const html=readFileSync(join(__dirname,'..','public','index.html'),'utf8');
+  assert.ok(html.includes('未暂停/允许派发'));
+  assert.ok(!html.includes('Agent 正常运行'));
 });

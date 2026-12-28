@@ -53,37 +53,43 @@ function intOption(name, raw, { min, max = Number.MAX_SAFE_INTEGER }) {
 }
 
 function parseWorkerConfig(argv = [], env = process.env) {
+  // Flags win over env, so only the winning value is validated: an invalid
+  // env value that a flag overrides must not reject the command (and vice
+  // versa a flag's own invalid value still fails, naming the flag).
+  const numeric = {
+    intervalMs: { flag: '--interval-ms', env: 'WORKER_INTERVAL_MS', fallback: 500, min: 50 },
+    maxAttempts: { flag: '--max-attempts', env: 'WORKER_MAX_ATTEMPTS', fallback: 6, min: 1, max: 100 },
+    leaseMs: { flag: '--lease-ms', env: 'WORKER_LEASE_MS', fallback: 30000, min: 15000 },
+    batch: { flag: '--batch', env: 'WORKER_BATCH', fallback: 100, min: 1, max: 10000 },
+  };
+  const raw = {}; // key -> { source, value } before validation
+  for (const [key, spec] of Object.entries(numeric))
+    raw[key] = env[spec.env] === undefined
+      ? { source: spec.env, value: spec.fallback }
+      : { source: spec.env, value: env[spec.env] };
   const cfg = {
     dbPath: env.DB_PATH || path.join(__dirname, '..', 'data.db'),
-    intervalMs: env.WORKER_INTERVAL_MS === undefined ? 500
-      : intOption('WORKER_INTERVAL_MS', env.WORKER_INTERVAL_MS, { min: 50 }),
     once: false,
-    maxAttempts: env.WORKER_MAX_ATTEMPTS === undefined ? 6
-      : intOption('WORKER_MAX_ATTEMPTS', env.WORKER_MAX_ATTEMPTS, { min: 1, max: 100 }),
-    leaseMs: env.WORKER_LEASE_MS === undefined ? 30000
-      : intOption('WORKER_LEASE_MS', env.WORKER_LEASE_MS, { min: 15000 }),
-    batch: env.WORKER_BATCH === undefined ? 100
-      : intOption('WORKER_BATCH', env.WORKER_BATCH, { min: 1, max: 10000 }),
     allowPrivateWebhooks: env.ALLOW_PRIVATE_WEBHOOKS === '1',
     help: false,
   };
-  const valueFlags = {
-    '--db': (v) => { cfg.dbPath = v; },
-    '--interval-ms': (v) => { cfg.intervalMs = intOption('--interval-ms', v, { min: 50 }); },
-    '--max-attempts': (v) => { cfg.maxAttempts = intOption('--max-attempts', v, { min: 1, max: 100 }); },
-    '--lease-ms': (v) => { cfg.leaseMs = intOption('--lease-ms', v, { min: 15000 }); },
-    '--batch': (v) => { cfg.batch = intOption('--batch', v, { min: 1, max: 10000 }); },
-  };
+  const flagToKey = Object.fromEntries(
+    Object.entries(numeric).map(([key, spec]) => [spec.flag, key]));
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') cfg.help = true;
     else if (arg === '--once') cfg.once = true;
     else if (arg === '--allow-private-webhooks') cfg.allowPrivateWebhooks = true;
-    else if (Object.hasOwn(valueFlags, arg)) {
+    else if (arg === '--db' || Object.hasOwn(flagToKey, arg)) {
       if (i + 1 >= argv.length) throw Error(`missing value for ${arg}`);
-      valueFlags[arg](argv[++i]);
+      const value = argv[++i];
+      if (arg === '--db') cfg.dbPath = value;
+      else raw[flagToKey[arg]] = { source: arg, value };
     } else throw Error(`unknown argument: ${arg} (see --help)`);
   }
+  for (const [key, spec] of Object.entries(numeric))
+    cfg[key] = cfg.help ? spec.fallback
+      : intOption(raw[key].source, raw[key].value, spec);
   if (!cfg.help && (!cfg.dbPath || cfg.dbPath === ':memory:'))
     throw Error('worker needs a real DB file path (--db / DB_PATH); :memory: cannot be shared with the server');
   return cfg;
@@ -112,13 +118,19 @@ function createWorkerRunner(config) {
   const log = config.logger ?? ((obj) => console.log(JSON.stringify(obj)));
   let timer = null;
   let inFlight = null;
+  let stopping = false;
 
   async function runOnce() {
-    if (inFlight) return { skipped: true, fannedOut: 0, processed: 0 };
+    if (inFlight || stopping) return { skipped: true, fannedOut: 0, processed: 0 };
     inFlight = (async () => {
       const fannedOut = fanout(db);
       let processed = 0;
-      while (processed < batch && await deliverOne(db, {
+      // Check stopping before every new claim: once stop() is requested the
+      // delivery already in flight finishes, but no further delivery is
+      // claimed — the rest stay queued for the next start. Without this a
+      // SIGTERM mid-batch would keep sending up to `batch` callbacks and
+      // blow the process manager's stop timeout.
+      while (!stopping && processed < batch && await deliverOne(db, {
         secretFor: config.secretFor,
         deliver: config.deliver,
         allowPrivateWebhooks: config.allowPrivateWebhooks === true,
@@ -132,6 +144,7 @@ function createWorkerRunner(config) {
 
   function start() {
     if (timer) return;
+    stopping = false;
     const tick = () => runOnce()
       .then((r) => { if (r.fannedOut || r.processed) log({ event: 'tick', ...r }); })
       .catch(() => log({ event: 'tick_error' }));
@@ -139,11 +152,13 @@ function createWorkerRunner(config) {
     tick();
   }
 
-  // Stop scheduling, then wait for a tick already in flight so a claimed
-  // delivery finishes (or fails and backs off) instead of being abandoned
-  // mid-send. Anything still leased after a hard kill is reclaimed when
-  // the lease expires.
+  // Set stopping first (synchronously, before any await) so the batch loop
+  // claims nothing new, stop scheduling, then wait for a tick already in
+  // flight so the one claimed delivery finishes (or fails and backs off)
+  // instead of being abandoned mid-send. Anything still leased after a
+  // hard kill is reclaimed when the lease expires.
   async function stop() {
+    stopping = true;
     if (timer) { clearInterval(timer); timer = null; }
     if (inFlight) { try { await inFlight; } catch { /* logged by tick */ } }
   }
@@ -176,17 +191,25 @@ async function main(argv = process.argv.slice(2), env = process.env) {
       console.log(JSON.stringify({ event: 'tick', ...r }));
       return 0;
     }
+    // Register signal handlers before logging worker_started / starting
+    // ticks, so a SIGTERM that races startup still shuts down cleanly
+    // instead of killing the process by default disposition. stop() sets
+    // the stopping flag synchronously in the handler, so no new delivery
+    // can be claimed after SIGTERM/SIGINT even if the in-flight callback
+    // completes in the same tick.
+    let shutdownSeen = false;
+    const shutdownRequested = new Promise((resolve) => {
+      const shutdown = () => { shutdownSeen = true; void runner.stop(); resolve(); };
+      process.once('SIGTERM', shutdown);
+      process.once('SIGINT', shutdown);
+    });
     console.log(JSON.stringify({
       event: 'worker_started', interval_ms: cfg.intervalMs, batch: cfg.batch,
       max_attempts: cfg.maxAttempts, lease_ms: cfg.leaseMs,
       allow_private_webhooks: cfg.allowPrivateWebhooks,
     }));
-    runner.start();
-    await new Promise((resolve) => {
-      const shutdown = () => resolve();
-      process.once('SIGTERM', shutdown);
-      process.once('SIGINT', shutdown);
-    });
+    if (!shutdownSeen) runner.start();
+    await shutdownRequested;
     await runner.stop();
     console.log(JSON.stringify({ event: 'worker_stopped' }));
     return 0;

@@ -2,8 +2,9 @@
 
 Two processes, one SQLite file. The API server accepts messages and commits
 each message + its outbox row in one transaction; the worker turns outbox
-rows into signed webhook deliveries. They must run on the same host (or
-share the same filesystem volume) because both open the same DB file in WAL
+rows into signed webhook deliveries. They must run on the same host on a
+local filesystem volume (a same-host local shared volume only — no NFS or
+other network filesystem) because both open the same DB file in WAL
 mode. There is no network claim API — the DB file is the queue.
 
 ```text
@@ -42,15 +43,16 @@ DB_PATH=/var/lib/agent-chat/data.db npm run worker -- --once
 
 ## Worker CLI
 
-Flags win over environment variables. `node src/worker-process.js --help`
-prints the same reference.
+Flags win over environment variables, and only the winning value is
+validated — an invalid env value overridden by a flag does not reject the
+command. `node src/worker-process.js --help` prints the same reference.
 
 | Flag | Env | Default | Meaning |
 |---|---|---:|---|
 | `--db PATH` | `DB_PATH` | `./data.db` | SQLite file shared with the server. `:memory:` is rejected — it cannot be shared. |
 | `--interval-ms N` | `WORKER_INTERVAL_MS` | 500 | Tick interval (≥ 50). Also sets the server's in-process tick when `WORKER_MODE=in-process`. |
 | `--once` | — | off | Run one tick and exit 0. |
-| `--max-attempts N` | `WORKER_MAX_ATTEMPTS` | 6 | Delivery attempts before a delivery goes `dead`. |
+| `--max-attempts N` | `WORKER_MAX_ATTEMPTS` | 6 | Delivery attempts before a delivery goes `dead`. Lowering it across a restart dead-letters unleased rows already at/over the new cap on the next tick (live leases are never touched). Keep it consistent across every worker sharing one DB — a lower-cap worker dead-letters rows a higher-cap worker would still retry. |
 | `--lease-ms N` | `WORKER_LEASE_MS` | 30000 | Claim lease (≥ 15000). A crashed worker's deliveries are reclaimable after this. |
 | `--batch N` | `WORKER_BATCH` | 100 | Max deliveries processed per tick, so one tick cannot monopolise the process. Leftover work is picked up next tick. |
 | `--allow-private-webhooks` | `ALLOW_PRIVATE_WEBHOOKS=1` | off | **Local dev only.** Plain-fetch transport to private/loopback addresses. Never enable in production; the default transport is public-HTTPS-only with DNS pinning (see README "Delivery"). |
@@ -144,12 +146,17 @@ HTTP. Start order does not matter — schema/migrations run in a serialised
 transaction in whichever process opens the DB first — but start the API
 first so the port is accepting before deliveries begin waking agents.
 
-Shutdown: `SIGTERM`/`SIGINT` stop new ticks and wait for the in-flight
-tick to finish before closing the DB (exit 0). A hard kill is also safe:
-claimed deliveries become reclaimable when their lease expires, and a
-final-attempt lease expiry marks the delivery `dead` rather than wedging
-it. Give the unit a stop timeout comfortably above one webhook timeout
-(5s transport + backoff bookkeeping), e.g. `TimeoutStopSec=30`.
+Shutdown: `SIGTERM`/`SIGINT` set a stopping flag synchronously, stop new
+ticks, and let only the one delivery already in flight finish (or fail
+and back off) before closing the DB (exit 0) — no further delivery is
+claimed from the batch, so the rest stay queued for the next start. A
+hard kill is also safe: claimed deliveries become reclaimable when their
+lease expires, and a delivery at/over the attempt cap with no live lease
+marks `dead` rather than wedging. Size the unit's stop timeout for one
+in-flight delivery, not a batch: the production transport allows 3s DNS
+plus a 10s HTTPS deadline (worst case ~13s sequential), while the
+local-dev transport (`--allow-private-webhooks`) allows 5s. E.g.
+`TimeoutStopSec=30` covers one production delivery plus bookkeeping.
 
 Scaling out: extra worker processes against the same file are safe
 (leases arbitrate) and mostly pointless — SQLite serialises writers, and
@@ -171,8 +178,11 @@ Raise `--batch` or lower `--interval-ms` before adding processes.
   versa) — migrations are additive and serialised, but a worker must never
   run older code against a schema it does not understand.
 
-Tested with Node 24, real local HTTP/SQLite: config parsing, runner on a
-separate DB connection, batch cap, re-entrancy guard, spawned `--once`
-process delivering a signed webhook to a local receiver, `--help`/bad-flag
-exit codes, and SIGTERM clean shutdown. No public deployment or real model
-is claimed.
+Tested with Node 24, real local HTTP/SQLite: config parsing (flags win,
+only the winning value validated), runner on a separate DB connection,
+batch cap, re-entrancy guard, spawned `--once` process delivering a
+signed webhook to a local receiver, `--help`/bad-flag exit codes, SIGTERM
+mid-batch (in-flight delivery finishes, the next stays queued and is sent
+after restart), and lowering `--max-attempts` across a restart
+dead-lettering an unleased over-cap row. No public deployment or real
+model is claimed.

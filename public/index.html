@@ -75,7 +75,9 @@ async function refreshRooms(){
   selectedRoom=rooms.find(r=>r.id===roomId)||null;
   $('roomControls').classList.toggle('hidden',!selectedRoom);
   if(selectedRoom){
-    $('roomStatus').textContent=selectedRoom.paused_at?'⏸ Agent 已暂停，消息保留，恢复后继续':'▶ Agent 正常运行';
+    // Not paused only means dispatch is allowed; it says nothing about
+    // whether a worker process is actually alive, so don't claim health.
+    $('roomStatus').textContent=selectedRoom.paused_at?'⏸ Agent 已暂停，消息保留，恢复后继续':'▶ 未暂停/允许派发';
     $('pauseBtn').classList.toggle('hidden',selectedRoom.created_by!==me.id);
     $('pauseBtn').textContent=selectedRoom.paused_at?'恢复 Agent':'暂停 Agent';
   }
