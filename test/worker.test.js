@@ -45,6 +45,9 @@ test('direct routing, reply and self suppression', () => {
     [a, b]).map(x => x.id), [2]);
   assert.deepEqual(routeRecipients(
     { room_id: 1, seq: 2, author_type: 'agent', author_id: 1, reply_to_seq: 1, mentions: '["agent:1"]' },
+    [a, b], { author_type: 'agent', author_id: 2 }).map(x => x.id), []);
+  assert.deepEqual(routeRecipients(
+    { room_id: 1, seq: 2, author_type: 'human', author_id: 10, reply_to_seq: 1, mentions: '[]' },
     [a, b], { author_type: 'agent', author_id: 2 }).map(x => x.id), [2]);
   // a human mention does not wake the agent with the same numeric id
   assert.deepEqual(routeRecipients(

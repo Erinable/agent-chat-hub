@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { openDb, tx } = require('./db');
 const { migrateWorker, fanout, deliverOne } = require('./worker');
+const { isAgentRecipient } = require('./routing');
 
 const now = () => new Date().toISOString(); // UTC ISO8601 everywhere
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -88,12 +89,20 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
     return r ? r.name : `${type}:${id}`;
   }
 
-  function serializeMessage(row, room) {
+  function addressedToAgent(row, p) {
+    const reply = row.reply_to_seq == null ? undefined : q(
+      'SELECT author_type,author_id FROM messages WHERE room_id=? AND seq=?',
+      row.room_id, row.reply_to_seq);
+    return isAgentRecipient(row, p, reply);
+  }
+
+  function serializeMessage(row, room, viewer) {
     return {
       id: row.id, room_id: row.room_id, seq: row.seq, text: row.text,
       reply_to_seq: row.reply_to_seq,
       mentions: JSON.parse(row.mentions || '[]'),
       op_key: row.op_key, created_at: row.created_at,
+      ...(viewer?.type === 'agent' ? { addressed_to_me: addressedToAgent(row, viewer) } : {}),
       author: {
         type: row.author_type, id: row.author_id,
         name: memberName(row.author_type, row.author_id),
@@ -375,7 +384,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
                 rows[rows.length - 1].seq, room.id, p.type, p.id);
           }
           const cur = ensureCursor(room.id, p);
-          return send(res, 200, { messages: rows.map(r => serializeMessage(r, room)),
+          return send(res, 200, { messages: rows.map(r => serializeMessage(r, room, p)),
                                   last_seq: lastSeq, last_read_seq: cur.last_read_seq,
                                   last_acked_seq: cur.last_acked_seq });
         }
@@ -414,7 +423,11 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
             else if (p.type === 'agent' && msg.author_type === 'human' && msg.author_id === p.owner_id) fromOwner++;
           }
           const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
+          const pendingForMe = p.type === 'agent' ? qa(
+            'SELECT * FROM messages WHERE room_id=? AND seq>? ORDER BY seq',
+            room.id, cur.last_acked_seq).filter(row => addressedToAgent(row,p)).length : undefined;
           return { room_id: room.id, name: room.name, unread: unreadRows.length,
+                   ...(pendingForMe === undefined ? {} : { pending_for_me: pendingForMe }),
                    mentions_you: mentions, replies_to_you: replies, from_owner: fromOwner,
                    last_seq: lastSeq, last_read_seq: cur.last_read_seq, last_acked_seq: cur.last_acked_seq };
         });

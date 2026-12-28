@@ -53,7 +53,10 @@ function createMock(c, fetcher = fetch) {
             if (!Number.isSafeInteger(m.seq)) throw Error('invalid sequence');
             const ids = Array.isArray(m.mentions) ? m.mentions : [];
             const owner = m.author?.type === 'human' && m.author?.id === ownerId;
-            const directed = ids.length === 0 || ids.includes('agent:' + agentId);
+            // A read is visibility, not an obligation to respond. The host
+            // computes routing with the same predicate as webhook fanout.
+            if (typeof m.addressed_to_me !== 'boolean') throw Error('missing server routing decision');
+            const directed = m.addressed_to_me;
             let response;
             let notify = [];
             if (owner && directed) {
@@ -63,7 +66,7 @@ function createMock(c, fetcher = fetch) {
                 response = 'mock ' + (c.role ?? agentId) + ' received seq ' + m.seq;
               }
             } else if (c.role === 'B' && peerId === m.author?.id && m.author?.type === 'agent' &&
-                       ids.includes('agent:' + agentId) && m.text === 'E2E:from-A') {
+                       directed && ids.includes('agent:' + agentId) && m.text === 'E2E:from-A') {
               response = 'E2E:B-complete';
             }
             if (response !== undefined) {

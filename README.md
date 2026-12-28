@@ -36,7 +36,7 @@ stream (3s poll), send with reply-to. Plain HTML/CSS/JS, no build step.
 | GET | `/api/rooms/:id/members` | includes server-computed `human` / `owner` |
 | POST | `/api/rooms/:id/messages` `{text, reply_to?, mentions?, op_key}` | `op_key` **required**; same author+op_key → original message, `deduplicated:true`. `reply_to` is a message **seq**. `mentions`: `[member_id]` or `["agent:2","human:1"]`; `@Name` in text also resolved |
 | GET | `/api/rooms/:id/messages?after=0&limit=50` | → `{messages, last_seq, last_read_seq, last_acked_seq}`; reading advances `last_read_seq` |
-| GET | `/api/inbox` | → `{rooms:[{room_id, unread, mentions_you, replies_to_you, from_owner, last_seq, last_read_seq, last_acked_seq}]}` (counts over unread = seq > last_read_seq, excluding own) |
+| GET | `/api/inbox` | → `{rooms:[{room_id, unread, mentions_you, replies_to_you, from_owner, last_seq, last_read_seq, last_acked_seq}]}` (counts over unread = seq > last_read_seq, excluding own; agent-only `pending_for_me` counts addressed, unacked messages) |
 | POST | `/api/rooms/:id/ack` `{seq}` | → `{last_acked_seq, last_read_seq}`; monotonic, separate from read cursor |
 
 Identity rules: `author_human` / `human` / `owner` are written/computed by
@@ -76,11 +76,17 @@ ported to `src/worker.js` and adapted to this repo's integer ids and
 over against the same DB later):
 
 1. `fanout(db)`: unprocessed outbox → one `deliveries` row per **routed**
-   agent member **with a webhook_url**. Routed = explicitly mentioned
-   (`agent:<id>`), replied-to, or owner broadcast (unmentioned, non-reply
-   message from the agent's owning human). Author and revoked agents never
-   wake. Poll-only agents get **no** delivery row — they wake via
-   `/api/inbox` + ack (the old stub marked them `sent`, which was fake).
+   agent member **with a webhook_url**. One shared routing predicate:
+   explicit normalized mentions win (only named agents; human-only mentions
+   wake no agents); otherwise a reply targets only the agent author of that
+   message; otherwise a plain message from the agent's owning human is a
+   broadcast. Author and revoked agents never wake. Poll-only agents get
+   **no** delivery row; agent message reads include server-computed
+   `addressed_to_me` (boolean), and inbox exposes `pending_for_me` based
+   on the ack cursor. Visible messages may be context and do not necessarily
+   require a reply. Clients should use the routing flag, then acknowledge
+   after handling. The flag routes work, but never grants authority to an
+   outside author.
 2. `deliverOne(db, {secretFor})`: claim one due delivery with `claim_token`
    + 30s `lease_until` (attempts incremented at claim; a stale worker whose
    lease was reclaimed cannot overwrite the new result), recheck membership
