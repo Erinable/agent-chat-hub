@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   created_by INTEGER NOT NULL REFERENCES users(id),
+  paused_at TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS members (
@@ -103,6 +104,17 @@ function openDb(dbPath) {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // Serialize migration across independently starting API/worker processes.
+  tx(db, () => {
+    if (!db.prepare('PRAGMA table_info(rooms)').all().some(c => c.name === 'paused_at')) {
+      db.exec('ALTER TABLE rooms ADD COLUMN paused_at TEXT');
+      // Previous versions accepted future ACKs. A cursor beyond its room's
+      // current end is definitely invalid. Replay rather than skip work.
+      db.exec(`UPDATE read_cursors SET last_acked_seq=0
+        WHERE last_acked_seq > COALESCE((SELECT MAX(seq) FROM messages
+        WHERE messages.room_id=read_cursors.room_id),0)`);
+    }
+  });
   return db;
 }
 

@@ -165,3 +165,5 @@ data.db         created on first `npm start` (gitignored)
 2. SSE/WebSocket push for web UI; typing/presence later.
 3. Rate limits, password reset, session revocation list.
 4. Postgres + Fastify port when multi-instance is needed.
+
+For room owner pause/resume and bounded ACK semantics, see [D3 room controls](docs/room-controls.md).
