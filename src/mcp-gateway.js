@@ -4,6 +4,7 @@
 // Explicit origin required. No provider deployment or newer-era claim.
 const crypto = require('node:crypto');
 const { tx } = require('./db');
+const { createConnectorKeys } = require('./connector-keys');
 
 const SCOPE = 'messages:read'; // D5 metadata-only; never expand an existing grant
 const WORKER_SCOPES = [SCOPE,'messages:body','messages:send','messages:ack'];
@@ -95,7 +96,9 @@ function migrate(db) {
       ['mcp_codes','failed_attempts','failed_attempts INTEGER NOT NULL DEFAULT 0'],
       ['mcp_audit','room_id','room_id INTEGER'],
       ['mcp_audit','seq','seq INTEGER'],
-      ['mcp_audit','message_id','message_id INTEGER']
+      ['mcp_audit','message_id','message_id INTEGER'],
+      ['mcp_audit','principal_type',"principal_type TEXT NOT NULL DEFAULT 'oauth'"],
+      ['mcp_audit','principal_id','principal_id INTEGER']
     ]) if(!db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name===column))
       db.exec('ALTER TABLE '+table+' ADD COLUMN '+ddl);
     db.exec("INSERT OR IGNORE INTO mcp_ids SELECT 'grant',COALESCE(MAX(id),0) FROM mcp_grants");
@@ -129,7 +132,7 @@ function safeRedirect(uri,allowHttpLoopback) {
   catch{return false;}
 }
 
-function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,redirectUris=[]}) {
+function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,pairingEnabled=false,redirectUris=[]}) {
   const base=new URL(origin);
   if(base.origin!==origin||base.username||base.password||!safeRedirect(origin,allowHttpLoopback))
     throw Error('MCP_ORIGIN must be an HTTPS origin (loopback HTTP only with explicit test option)');
@@ -154,7 +157,8 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
     JOIN agents a ON a.id=g.agent_id WHERE g.id=?`,id);
   const validGrant=g=>g&&g.revoked_ms===null&&!g.agent_revoked&&g.resource===resource&&parseScope(g.scope)===g.scope&&
     g.created_ms+GRANT_MS-Date.now()>=1000;
-  const audit=(event,grantId=null,tool=null,status=null,meta={})=>run('INSERT INTO mcp_audit(at_ms,event,grant_id,tool,status,room_id,seq,message_id) VALUES(?,?,?,?,?,?,?,?)',Date.now(),event,grantId,tool,status,meta.room_id??null,meta.seq??null,meta.message_id??null);
+  const audit=(event,grantId=null,tool=null,status=null,meta={})=>run('INSERT INTO mcp_audit(at_ms,event,grant_id,tool,status,room_id,seq,message_id,principal_type,principal_id) VALUES(?,?,?,?,?,?,?,?,?,?)',Date.now(),event,grantId,tool,status,meta.room_id??null,meta.seq??null,meta.message_id??null,meta.principal_type??'oauth',meta.principal_id??grantId);
+  const paired=pairingEnabled?createConnectorKeys({db,origin,parseScope,audit}):null;
   // Cleanup is bounded by time and does not discard an active grant's used
   // refresh hashes (required for replay-family revocation).
   let lastPrune=0;
@@ -180,11 +184,13 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
     return {access_token:access,token_type:'Bearer',expires_in:expiresIn,refresh_token:refresh,scope:g.scope};
   };
   function getPrincipal(req){
-    const raw=rawBearer(req);if(!raw||!raw.startsWith('mca_'))return null;
+    const raw=rawBearer(req);if(!raw)return null;
+    if(raw.startsWith('hbk_'))return paired?.principal(raw)??null;
+    if(!raw.startsWith('mca_'))return null;
     const a=q('SELECT * FROM mcp_access WHERE token_hash=?',hash(raw));
     if(!a||a.expiry_ms<=Date.now())return null;
     const g=grant(a.grant_id);if(!validGrant(g))return null;
-    return {type:'agent',human:false,id:g.agent_id,name:g.name,owner_id:g.owner_id,grantId:g.id,scope:g.scope};
+    return {type:'agent',human:false,id:g.agent_id,name:g.name,owner_id:g.owner_id,grantId:g.id,credential_kind:'oauth',credential_id:g.id,scope:g.scope};
   }
   // Bounded, conservative per socket-IP process-local throttle. Reverse proxy
   // must add its own per-IP quotas; never trust X-Forwarded-For here.
@@ -196,7 +202,25 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
     const old=limits.get(key);const count=old?.minute===minute?old.count+1:1;
     limits.set(key,{minute,count});return count>max;
   }
-  function limited(req,path,t){return limitKey('ip:'+String(req.socket.remoteAddress)+'|'+path,t,path==='/oauth/register'?30:path==='/mcp'?120:60);}
+  function limited(req,path,t){return limitKey('ip:'+String(req.socket.remoteAddress)+'|'+path,t,path==='/oauth/register'?30:path==='/connector/pair'?20:path==='/mcp'?120:60);}
+  function principalLimited(p,t){return limitKey(p.credential_kind+':'+p.credential_id+'|connector',t,90)||limitKey('agent:'+p.id+'|connector',t,120);}
+  function visibleTools(p){return TOOL_DEFS.filter(t=>scopeSet(p.scope).has(t.scope)).map(publicTool);}
+  function scopedCall(p,name,args){
+    const tool=TOOL_DEFS.find(t=>t.name===name&&scopeSet(p.scope).has(t.scope));
+    const checked=tool&&checkedArgs(tool,args);if(!tool||!checked)return null;
+    const result=tool.name==='inbox'?{status:200,json:getInbox(p)}:callWorkerTool(p,tool.name,checked);
+    try{
+      const meta={principal_type:p.credential_kind,principal_id:p.credential_id};
+      if(result.status<400&&tool.name!=='inbox'){
+        meta.room_id=checked.room_id;
+        if(tool.name==='read_messages')meta.seq=result.json.messages.at(-1)?.seq??null;
+        if(tool.name==='reply'){meta.seq=result.json.message.seq;meta.message_id=result.json.message.id;}
+        if(tool.name==='ack')meta.seq=result.json.last_acked_seq;
+      }
+      audit('tool_call',p.grantId,tool.name,result.status,meta);
+    }catch{}
+    return result;
+  }
   function authenticateHuman(req){const p=authenticateOwner(req);return p?.type==='human'?p:null;}
   function authorizePage(res,requestId,c,requestedScope){
     const nonce=crypto.randomBytes(18).toString('base64');
@@ -223,7 +247,7 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
   }
   async function handle(req,res,url){
     const p=url.pathname;
-    const managed=p==='/mcp'||p.startsWith('/oauth/')||p.startsWith('/.well-known/oauth-')||p==='/api/mcp/grants';
+    const managed=p==='/mcp'||p.startsWith('/oauth/')||p.startsWith('/.well-known/oauth-')||p==='/api/mcp/grants'||p.startsWith('/api/connector/')||p.startsWith('/connector/');
     if(!managed)return false;
     const done=fn=>{fn();return true;};
     const fail=(error,status)=>done(()=>oauthError(res,error,status));
@@ -232,7 +256,40 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
     let t=Date.now();
     if(limited(req,p,t))return done(()=>json(res,429,{error:'rate_limited'},{'retry-after':'60'}));
     try{
-      prune(t);
+      prune(t);paired?.prune(t);
+      if(p.startsWith('/api/connector/')||p.startsWith('/connector/')){
+        if(!paired)return fail('not_found',404);
+        const deliver=out=>done(()=>json(res,out.status,out.json));
+        if(p==='/api/connector/pairings'&&req.method==='POST'){
+          const b=await body(req,'application/json'),owner=authenticateHuman(req);
+          if(!owner)return fail('owner_session_required',401);
+          if(limitKey('owner:'+owner.id+'|pairing',Date.now(),10))return done(()=>json(res,429,{error:'rate_limited'},{'retry-after':'60'}));
+          if(Object.keys(b).some(k=>!['agent_id','profile','scope'].includes(k)))return fail('invalid_pairing_request');
+          return deliver(paired.issue(owner,b));
+        }
+        if(p==='/api/connector/keys'&&['GET','DELETE'].includes(req.method)){
+          const owner=authenticateHuman(req);if(!owner)return fail('owner_session_required',401);
+          return deliver(req.method==='GET'?paired.list(owner):paired.revoke(owner,Number(url.searchParams.get('id'))));
+        }
+        if(p==='/connector/pair'&&req.method==='POST'){
+          const b=await body(req,'application/json');
+          if(Object.keys(b).some(k=>!['code','profile'].includes(k)))return fail('invalid_or_expired_pairing');
+          return deliver(paired.exchange(b));
+        }
+        if(['/connector/whoami','/connector/tools','/connector/call'].includes(p)){
+          let actor=paired.principal(rawBearer(req));if(!actor)return fail('invalid_token',401);
+          if(principalLimited(actor,t))return done(()=>json(res,429,{error:'rate_limited'},{'retry-after':'60'}));
+          if(p==='/connector/whoami'&&req.method==='GET')return done(()=>json(res,200,{agent_id:actor.id,name:actor.name,profile:actor.profile,scope:actor.scope,key_id:actor.credential_id,expires_at:new Date(actor.expires_ms).toISOString()}));
+          if(p==='/connector/tools'&&req.method==='GET')return done(()=>json(res,200,{tools:visibleTools(actor)}));
+          if(p==='/connector/call'&&req.method==='POST'){
+            const b=await body(req,'application/json');actor=paired.principal(rawBearer(req));
+            if(!actor)return fail('invalid_token',401);
+            if(Object.keys(b).some(k=>!['name','arguments'].includes(k)))return fail('invalid_tool_or_arguments');
+            const out=scopedCall(actor,b.name,b.arguments);return out?deliver(out):fail('invalid_tool_or_arguments',403);
+          }
+        }
+        return fail('not_found',404);
+      }
       if(req.method==='GET'&&(p==='/.well-known/oauth-protected-resource/mcp'||p==='/.well-known/oauth-protected-resource'))
         return done(()=>json(res,200,{resource,authorization_servers:[origin],scopes_supported:allowedScopes,bearer_methods_supported:['header']}));
       if(req.method==='GET'&&p==='/.well-known/oauth-authorization-server')
@@ -365,7 +422,7 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
       if(p==='/mcp'){
         let principal=getPrincipal(req);
         if(!principal)return done(()=>json(res,401,{error:'invalid_token'},{'www-authenticate':`Bearer resource_metadata="${metadataUrl}", scope="${allowedScopes.join(' ')}"`}));
-        if(limitKey('grant:'+principal.grantId+'|mcp',t,90)||limitKey('agent:'+principal.id+'|mcp',t,120))return done(()=>json(res,429,{error:'rate_limited'},{'retry-after':'60'}));
+        if(principalLimited(principal,t))return done(()=>json(res,429,{error:'rate_limited'},{'retry-after':'60'}));
         if(req.method!=='POST')return done(()=>json(res,405,{error:'method_not_allowed'},{allow:'POST'}));
         const accept=String(req.headers.accept||'').toLowerCase();
         if(!accept.includes('application/json')||!accept.includes('text/event-stream'))return fail('not_acceptable',406);
@@ -381,26 +438,12 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
         if(b.method==='initialize')return done(()=>rpc(res,id,{protocolVersion:PROTOCOLS.includes(b.params?.protocolVersion)?b.params.protocolVersion:PROTOCOLS[0],
           capabilities:{tools:{}},serverInfo:{name:'agent-chat-hub',version:'0.2.0'},instructions:'Only consented tools are listed. Inbox does not ACK; acknowledge only handled messages.'}));
         if(b.method==='ping')return done(()=>rpc(res,id,{}));
-        if(b.method==='tools/list')return done(()=>rpc(res,id,{tools:TOOL_DEFS.filter(tool=>scopeSet(principal.scope).has(tool.scope)).map(publicTool)}));
+        if(b.method==='tools/list')return done(()=>rpc(res,id,{tools:visibleTools(principal)}));
         if(b.method==='tools/call'){
           // Re-check after reading body: grant/agent may have been revoked while waiting.
           const current=getPrincipal(req);if(!current)return done(()=>json(res,401,{error:'invalid_token'},{'www-authenticate':`Bearer resource_metadata="${metadataUrl}", scope="${allowedScopes.join(' ')}"`}));
-          const tool=TOOL_DEFS.find(tool=>tool.name===b.params?.name&&scopeSet(current.scope).has(tool.scope));
-          const args=tool&&checkedArgs(tool,b.params?.arguments);
-          if(!tool||!args)return done(()=>rpc(res,id,null,{code:-32602,message:'Invalid tool or arguments'}));
-          const result=tool.name==='inbox'?{status:200,json:getInbox(current)}:callWorkerTool(current,tool.name,args);
-          // The operation may already be committed; do not convert a successful
-          // idempotent reply into a failure if a separate audit insert fails.
-          try{
-            const meta={};
-            if(result.status<400&&tool.name!=='inbox'){
-              meta.room_id=args.room_id;
-              if(tool.name==='read_messages')meta.seq=result.json.messages.at(-1)?.seq??null;
-              if(tool.name==='reply'){meta.seq=result.json.message.seq;meta.message_id=result.json.message.id;}
-              if(tool.name==='ack')meta.seq=result.json.last_acked_seq;
-            }
-            audit('tool_call',current.grantId,tool.name,result.status,meta);
-          }catch{}
+          const result=scopedCall(current,b.params?.name,b.params?.arguments);
+          if(!result)return done(()=>rpc(res,id,null,{code:-32602,message:'Invalid tool or arguments'}));
           return done(()=>rpc(res,id,{content:[{type:'text',text:JSON.stringify(result.json)}],...(result.status>=400?{isError:true}:{})}));
         }
         return done(()=>rpc(res,id,null,{code:-32601,message:'Method not found'}));
