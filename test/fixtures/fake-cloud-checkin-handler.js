@@ -4,6 +4,8 @@
 const fs=require('node:fs'),path=require('node:path');
 const {createPaseoAdapter,makePaseoHandler}=require('../../src/adapters/paseo-sdk');
 const {fakePaseo,PASSWORD,SERVER,MODEL,URL}=require('./fake-paseo-sdk');
+const {createTemboClient,makeTemboHandler}=require('../../src/cloud/tembo-v1');
+const tembo=require('./fake-tembo-v1');
 const {createJobStore}=require('../../src/cloud/job-store');
 const {createManusClient}=require('../../src/cloud/manus-v2');
 const {createDevinClient}=require('../../src/cloud/devin-v3');
@@ -44,6 +46,11 @@ async function fetchImpl(url,opts){
 }
 (async()=>{
  const input=JSON.parse(fs.readFileSync(0,'utf8')),store=createJobStore(jobFile);
+ if(provider==='tembo'){
+  const fake=tembo.fakeTembo({getPhase:()=>fs.readFileSync(phaseFile,'utf8'),getData:()=>JSON.parse(fs.readFileSync(counterFile+'.data','utf8')),saveData:d=>fs.writeFileSync(counterFile+'.data',JSON.stringify(d),{mode:0o600}),onCreate:()=>fs.appendFileSync(counterFile,'create\n')});
+  const client=createTemboClient({token:tembo.TOKEN,projectId:tembo.PROJECT,ownerUserId:tembo.OWNER,agent:tembo.AGENT,reasoningLevel:tembo.REASON,fetchImpl:fake});
+  try{console.log(JSON.stringify(await makeTemboHandler({store,client,connection:'fixture-hub',allowSubmit:true})(input)));}finally{store.close();}return;
+ }
  if(provider==='paseo'){
   const createClient=fakePaseo({getPhase:()=>fs.readFileSync(phaseFile,'utf8'),getData:()=>JSON.parse(fs.readFileSync(counterFile+'.data','utf8')),saveData:d=>fs.writeFileSync(counterFile+'.data',JSON.stringify(d),{mode:0o600}),onCreate:()=>fs.appendFileSync(counterFile,'create\n')});
   const client=createPaseoAdapter({url:URL,password:PASSWORD,serverId:SERVER,root:path.dirname(jobFile),model:MODEL,allowDaemon:true,createClient});
