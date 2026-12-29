@@ -80,8 +80,8 @@ The OAuth server and REST backend remain a prototype. Public ingress
 must have real trusted TLS, exact callback allowlist, restricted account
 registration, rate limits, direct-backend isolation and body/time limits.
 Use synthetic accounts and no private rooms for the first temporary
-deployment; a separate owner decision is required before exposing
-anything. Do not claim production readiness or provider compatibility.
+deployment; see [disposable connector fixture](test-connector-deployment.md).
+A separate owner decision is required before exposing anything. Do not claim production readiness or provider compatibility.
 
 ## Reproduction
 
