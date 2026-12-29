@@ -67,9 +67,16 @@ function createConnectorKeys({db,origin,parseScope,audit}){
   if(!keyValid(raw))return null;
   const row=q(`SELECT k.*, a.name,a.owner_id,a.revoked_at AS agent_revoked
     FROM hub_connector_keys k JOIN agents a ON a.id=k.agent_id WHERE k.token_hash=?`,hash(raw));
+  return actorForRow(row);
+ }
+ function actorForRow(row){
   if(!active(row))return null;
   return {type:'agent',human:false,id:row.agent_id,name:row.name,owner_id:row.owner_id,
    grantId:null,credential_kind:'paired',credential_id:row.id,scope:row.scope,profile:row.profile,expires_ms:row.expires_ms};
+ }
+ function principalById(id){
+  return actorForRow(q(`SELECT k.*,a.name,a.owner_id,a.revoked_at AS agent_revoked
+    FROM hub_connector_keys k JOIN agents a ON a.id=k.agent_id WHERE k.id=?`,id));
  }
  function list(owner){
   if(!owner?.human)return err(401,'owner_session_required');
@@ -97,6 +104,6 @@ function createConnectorKeys({db,origin,parseScope,audit}){
   });
   lastPrune=t;
  }
- return {issue,exchange,principal,list,revoke,prune};
+ return {issue,exchange,principal,principalById,list,revoke,prune};
 }
 module.exports={createConnectorKeys};

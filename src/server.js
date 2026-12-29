@@ -58,7 +58,12 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
                      mcpOrigin = process.env.MCP_ORIGIN || '', mcpAllowHttpLoopback = false,
                      mcpWorkerEnabled = process.env.MCP_WORKER_ENABLED === '1',
                      mcpPairingEnabled = process.env.MCP_PAIRING_ENABLED === '1',
+                     mcpEventsEnabled = process.env.MCP_EVENTS_ENABLED === '1',
+                     mcpEventKey = process.env.MCP_EVENT_KEY,
+                     mcpEventTransport, mcpEventIntervalMs = 500,
                      mcpRedirectUris = (process.env.MCP_REDIRECT_URIS || '').split(',').map(s=>s.trim()).filter(Boolean) } = {}) {
+  if(mcpEventsEnabled&&!mcpOrigin)throw Error('MCP_EVENTS_ENABLED requires MCP_ORIGIN');
+  if(!Number.isSafeInteger(mcpEventIntervalMs)||mcpEventIntervalMs<0)throw Error('invalid MCP Events interval');
   const budget = resolveBudget(budgetOptions);
   const db = openDb(dbPath);
   migrateBudget(db);
@@ -197,7 +202,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
       // Signal only new eligible work. A paused room's buffered targets are
       // signaled when the owner resumes it, not on every buffered post.
       if (!q('SELECT paused_at FROM rooms WHERE id=?', room.id).paused_at)
-        for (const agentId of targetAgentIds) bumpWake(db, agentId);
+        for (const agentId of targetAgentIds) signalWake(agentId,room.id,'message');
       return { message: q('SELECT * FROM messages WHERE id=?', Number(info.lastInsertRowid)), deduplicated: false };
     });
     if (result.paused) return { status:409, json:{ code:'room_paused', error:'Room paused by owner; wait for resume.' } };
@@ -351,7 +356,29 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   }
 
   const mcp = mcpOrigin ? createMcpGateway({ db, origin: mcpOrigin, allowHttpLoopback: mcpAllowHttpLoopback,
-    authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, pairingEnabled:mcpPairingEnabled, redirectUris:mcpRedirectUris }) : null;
+    authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, pairingEnabled:mcpPairingEnabled,eventEnabled:mcpEventsEnabled,eventKey:mcpEventKey,eventTransport:mcpEventTransport, redirectUris:mcpRedirectUris }) : null;
+
+  function signalWake(agentId,roomId,reason){
+    bumpWake(db,agentId);
+    if(mcp?.events){
+      const generation=q('SELECT generation FROM agent_wake_signals WHERE agent_id=?',agentId).generation;
+      mcp.events.enqueue(agentId,roomId,generation,reason);
+    }
+  }
+  // Native Events has a separate bounded durable delivery loop in the API
+  // process even when ordinary webhooks use WORKER_MODE=external. No inbox
+  // polling or provider schedule is created; events are transactionally queued.
+  let eventClosing=false,eventInFlight=null;
+  async function runEventWorkerOnce(){
+    if(!mcp?.events||eventClosing||eventInFlight)return 0;
+    eventInFlight=(async()=>{let count=0;while(!eventClosing&&count<20&&await mcp.events.deliverOne())count++;return count;})();
+    try{return await eventInFlight;}finally{eventInFlight=null;}
+  }
+  let eventTimer=null;
+  if(mcp?.events&&mcpEventIntervalMs>0){
+    eventTimer=setInterval(()=>runEventWorkerOnce().catch(()=>{}),mcpEventIntervalMs);
+    eventTimer.unref();
+  }
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -501,7 +528,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
               const agents=qa(`SELECT a.id,a.owner_id,a.revoked_at FROM agents a JOIN members mem
                 ON mem.member_type='agent' AND mem.member_id=a.id
                 WHERE mem.room_id=? AND a.revoked_at IS NULL`,room.id);
-              for(const agent of agents) if(pendingCount(db,agent,room.id)>0) bumpWake(db,agent.id);
+              for(const agent of agents) if(pendingCount(db,agent,room.id)>0) signalWake(agent.id,room.id,'resume');
             }
             return current;
           });
@@ -528,7 +555,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
               run("INSERT OR IGNORE INTO read_cursors(room_id,member_type,member_id) VALUES(?,'agent',?)", room.id, agent.id);
               // Legacy historical routes can become actionable on joining.
               // Frozen D2 routes cannot. Idempotent joins don't re-signal.
-              if(joined.changes && pendingCount(db,agent,room.id)>0) bumpWake(db,agent.id);
+              if(joined.changes && pendingCount(db,agent,room.id)>0) signalWake(agent.id,room.id,'join');
             });
             return send(res, 201, { member: { room_id: room.id, member_type: 'agent', member_id: agent.id, name: agent.name } });
           }
@@ -573,12 +600,14 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   });
 
   return {
-    server, db, runWorkerOnce,
+    server, db, runWorkerOnce, runEventWorkerOnce,
     listen(port = 0) {
       return new Promise(resolve => server.listen(port, () => resolve(server.address().port)));
     },
-    close() {
+    async close() {
+      eventClosing=true;if(eventTimer)clearInterval(eventTimer);
       if (workerTimer) clearInterval(workerTimer);
+      if(eventInFlight)try{await eventInFlight;}catch{}
       return new Promise(resolve => server.close(() => { try { db.close(); } catch {} resolve(); }));
     },
   };

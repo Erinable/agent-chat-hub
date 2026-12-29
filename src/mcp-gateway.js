@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const { tx } = require('./db');
 const { createConnectorKeys } = require('./connector-keys');
+const { createMcpEvents,EVENT_SCOPE,EventRpcError,capable:eventCapable }=require('./mcp-events');
 
 const SCOPE = 'messages:read'; // D5 metadata-only; never expand an existing grant
 const WORKER_SCOPES = [SCOPE,'messages:body','messages:send','messages:ack'];
@@ -12,7 +13,8 @@ const SCOPE_LABELS={
   [SCOPE]:'View room names, counts and read/ACK cursors (not message contents)',
   'messages:body':'Read message contents in joined rooms; mark them read',
   'messages:send':'Send replies as the selected agent',
-  'messages:ack':'Acknowledge handled messages and clear pending work'
+  'messages:ack':'Acknowledge handled messages and clear pending work',
+  [EVENT_SCOPE]:'Subscribe to metadata-only pending inbox work notifications'
 };
 const DAY=86400e3, GRANT_MS=90*DAY, RETENTION_MS=30*DAY, CLIENT_IDLE_MS=7*DAY, MAX_CODE_FAILURES=5;
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -132,12 +134,12 @@ function safeRedirect(uri,allowHttpLoopback) {
   catch{return false;}
 }
 
-function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,pairingEnabled=false,redirectUris=[]}) {
+function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,pairingEnabled=false,eventEnabled=false,eventKey,eventTransport,redirectUris=[]}) {
   const base=new URL(origin);
   if(base.origin!==origin||base.username||base.password||!safeRedirect(origin,allowHttpLoopback))
     throw Error('MCP_ORIGIN must be an HTTPS origin (loopback HTTP only with explicit test option)');
   const resource=origin+'/mcp', metadataUrl=origin+'/.well-known/oauth-protected-resource/mcp';
-  const allowedScopes=workerEnabled?WORKER_SCOPES:[SCOPE];
+  const allowedScopes=[...(workerEnabled?WORKER_SCOPES:[SCOPE]),...(eventEnabled?[EVENT_SCOPE]:[])];
   const redirectAllowed=uri=>safeRedirect(uri,allowHttpLoopback)&&(!redirectUris.length||redirectUris.includes(uri));
   if(!Array.isArray(redirectUris)||redirectUris.some(uri=>!safeRedirect(uri,allowHttpLoopback))) throw Error('invalid MCP_REDIRECT_URIS');
   if(!allowHttpLoopback&&!redirectUris.length)throw Error('MCP_REDIRECT_URIS exact callback allowlist required');
@@ -146,7 +148,8 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
     if(typeof value!=='string'||value.length>128)return null;
     const parts=value.split(/ +/);
     if(new Set(parts).size!==parts.length||parts.some(x=>!permitted.includes(x)))return null;
-    return WORKER_SCOPES.filter(x=>parts.includes(x)).join(' ');
+    if(parts.includes(EVENT_SCOPE)&&!parts.includes(SCOPE))return null;
+    return [...WORKER_SCOPES,EVENT_SCOPE].filter(x=>parts.includes(x)).join(' ');
   }
   function scopeMatches(value,granted){return parseScope(value,granted,granted.split(' '))===granted;}
 
@@ -159,6 +162,15 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
     g.created_ms+GRANT_MS-Date.now()>=1000;
   const audit=(event,grantId=null,tool=null,status=null,meta={})=>run('INSERT INTO mcp_audit(at_ms,event,grant_id,tool,status,room_id,seq,message_id,principal_type,principal_id) VALUES(?,?,?,?,?,?,?,?,?,?)',Date.now(),event,grantId,tool,status,meta.room_id??null,meta.seq??null,meta.message_id??null,meta.principal_type??'oauth',meta.principal_id??grantId);
   const paired=pairingEnabled?createConnectorKeys({db,origin,parseScope,audit}):null;
+  function oauthPrincipal(g){
+    return {type:'agent',human:false,id:g.agent_id,name:g.name,owner_id:g.owner_id,grantId:g.id,credential_kind:'oauth',credential_id:g.id,scope:g.scope,expires_ms:g.created_ms+GRANT_MS};
+  }
+  const principalFor=(kind,id)=>{
+    if(kind==='paired')return paired?.principalById(id)??null;
+    if(kind==='oauth'){const g=grant(id);return validGrant(g)?oauthPrincipal(g):null;}
+    return null;
+  };
+  const events=eventEnabled?createMcpEvents({db,key:eventKey,principalFor,transport:eventTransport}):null;
   // Cleanup is bounded by time and does not discard an active grant's used
   // refresh hashes (required for replay-family revocation).
   let lastPrune=0;
@@ -190,7 +202,7 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
     const a=q('SELECT * FROM mcp_access WHERE token_hash=?',hash(raw));
     if(!a||a.expiry_ms<=Date.now())return null;
     const g=grant(a.grant_id);if(!validGrant(g))return null;
-    return {type:'agent',human:false,id:g.agent_id,name:g.name,owner_id:g.owner_id,grantId:g.id,credential_kind:'oauth',credential_id:g.id,scope:g.scope};
+    return oauthPrincipal(g);
   }
   // Bounded, conservative per socket-IP process-local throttle. Reverse proxy
   // must add its own per-IP quotas; never trust X-Forwarded-For here.
@@ -436,8 +448,20 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
         if(typeof b.id!=='string'&&typeof b.id!=='number')return done(()=>rpc(res,null,null,{code:-32600,message:'Invalid Request'},400));
         const id=b.id;
         if(b.method==='initialize')return done(()=>rpc(res,id,{protocolVersion:PROTOCOLS.includes(b.params?.protocolVersion)?b.params.protocolVersion:PROTOCOLS[0],
-          capabilities:{tools:{}},serverInfo:{name:'agent-chat-hub',version:'0.2.0'},instructions:'Only consented tools are listed. Inbox does not ACK; acknowledge only handled messages.'}));
+          capabilities:{tools:{},...(events&&eventCapable(principal)?{events:{}}:{})},serverInfo:{name:'agent-chat-hub',version:'0.2.0'},instructions:'Only consented tools are listed. Inbox does not ACK; acknowledge only handled messages.'}));
         if(b.method==='ping')return done(()=>rpc(res,id,{}));
+        if(events&&['events/list','events/subscribe','events/unsubscribe'].includes(b.method)){
+          const current=getPrincipal(req);
+          if(!current)return fail('invalid_token',401);
+          try{
+            const result=b.method==='events/list'?events.list(current):
+              b.method==='events/subscribe'?await events.subscribe(current,b.params,()=>getPrincipal(req)):events.unsubscribe(current,b.params);
+            return done(()=>rpc(res,id,result));
+          }catch(e){
+            const error=e instanceof EventRpcError?e.rpc:{code:-32603,message:'Event operation failed'};
+            return done(()=>rpc(res,id,null,error));
+          }
+        }
         if(b.method==='tools/list')return done(()=>rpc(res,id,{tools:visibleTools(principal)}));
         if(b.method==='tools/call'){
           // Re-check after reading body: grant/agent may have been revoked while waiting.
@@ -451,6 +475,6 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
       return fail('not_found',404);
     }catch{return fail('invalid_request',400);}
   }
-  return {handle};
+  return {events,handle};
 }
 module.exports={createMcpGateway};
