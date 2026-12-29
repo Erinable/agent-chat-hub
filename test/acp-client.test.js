@@ -168,6 +168,137 @@ test('concurrent prompt on the same session is rejected', async () => {
   }
 });
 
+test('child closing stdin without exiting rejects controlled, parent survives', async () => {
+  const acp = new AcpClient({
+    command: process.execPath,
+    args: ['-e', "require('node:fs').closeSync(0); setTimeout(() => {}, 10000);"],
+    requestTimeoutMs: 5000,
+  });
+  acp.start();
+  await new Promise((r) => setTimeout(r, 100));
+  await assert.rejects(
+    acp.initialize(),
+    (err) => err instanceof AcpExitError && /transport failed \(stdin/.test(err.message),
+  );
+  // Child is terminated by the teardown, not left lingering.
+  const deadline = Date.now() + 3000;
+  while (acp.child.exitCode === null && acp.child.signalCode === null
+    && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(acp.child.exitCode !== null || acp.child.signalCode !== null);
+  await assert.rejects(acp.initialize(), AcpExitError);
+});
+
+test('oversized protocol frame without newline tears down controlled', async () => {
+  const errors = [];
+  const acp = new AcpClient({
+    command: process.execPath,
+    args: ['-e', "process.stdout.write('x'.repeat(2 * 1024 * 1024)); setTimeout(() => {}, 10000);"],
+    requestTimeoutMs: 5000,
+    onProtocolError: (e) => errors.push(e.kind),
+  });
+  await assert.rejects(acp.initialize(), AcpExitError);
+  assert.ok(errors.includes('frame-too-large'));
+});
+
+test('foreign-session permission never reaches the policy, answered cancelled', async () => {
+  let policyCalls = 0;
+  const acp = client({
+    onPermissionRequest: async () => {
+      policyCalls += 1;
+      return { outcome: { outcome: 'selected', optionId: 'allow' } };
+    },
+  });
+  try {
+    const { sessionId } = await acp.newSession({ cwd: __dirname });
+    const turn = await acp.prompt(sessionId, '[foreign-permission]');
+    assert.equal(turn.text, 'permission:cancelled');
+    assert.equal(policyCalls, 0);
+  } finally {
+    await acp.close();
+  }
+});
+
+test('permission arriving after cancel is cancelled without the policy', async () => {
+  let policyCalls = 0;
+  const acp = client({
+    onPermissionRequest: async () => {
+      policyCalls += 1;
+      return { outcome: { outcome: 'selected', optionId: 'allow' } };
+    },
+  });
+  try {
+    const { sessionId } = await acp.newSession({ cwd: __dirname });
+    const turnPromise = acp.prompt(sessionId, '[hang-then-permission]');
+    await new Promise((r) => setTimeout(r, 100));
+    acp.cancel(sessionId);
+    const turn = await turnPromise;
+    assert.equal(turn.stopReason, 'cancelled');
+    assert.equal(turn.text, 'working…permission:cancelled');
+    assert.equal(policyCalls, 0);
+  } finally {
+    await acp.close();
+  }
+});
+
+test('async policy resolving after cancel cannot upgrade the cancelled answer', async () => {
+  let resolvePolicy;
+  let policyStarted;
+  const started = new Promise((r) => { policyStarted = r; });
+  const acp = client({
+    onPermissionRequest: () => {
+      policyStarted();
+      return new Promise((resolve) => { resolvePolicy = resolve; });
+    },
+  });
+  try {
+    const { sessionId } = await acp.newSession({ cwd: __dirname });
+    const turnPromise = acp.prompt(sessionId, '[permission]');
+    await started;
+    acp.cancel(sessionId);
+    // Policy answers allow only after cancellation already replied.
+    resolvePolicy({ outcome: { outcome: 'selected', optionId: 'allow' } });
+    const turn = await turnPromise;
+    assert.equal(turn.text, 'permission:cancelled');
+  } finally {
+    await acp.close();
+  }
+});
+
+test('async policy resolving after turn end is answered cancelled, not allow', async () => {
+  let resolvePolicy;
+  let policyStarted;
+  const started = new Promise((r) => { policyStarted = r; });
+  const updates = [];
+  const acp = client({
+    onUpdate: (p) => updates.push(p.update),
+    onPermissionRequest: () => {
+      policyStarted();
+      return new Promise((resolve) => { resolvePolicy = resolve; });
+    },
+  });
+  try {
+    const { sessionId } = await acp.newSession({ cwd: __dirname });
+    const turn = await acp.prompt(sessionId, '[late-permission]');
+    assert.equal(turn.stopReason, 'end_turn');
+    await started;
+    resolvePolicy({ outcome: { outcome: 'selected', optionId: 'allow' } });
+    const deadline = Date.now() + 3000;
+    let late = null;
+    while (!late && Date.now() < deadline) {
+      late = updates.find((u) => u && u.content
+        && typeof u.content.text === 'string'
+        && u.content.text.startsWith('late-'));
+      if (!late) await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(late, 'fixture should report the late permission outcome');
+    assert.equal(late.content.text, 'late-permission:cancelled');
+  } finally {
+    await acp.close();
+  }
+});
+
 test('platform profiles record documented launch commands, unverified', () => {
   assert.deepEqual(PLATFORM_PROFILES.fx.args, ['acp']);
   assert.equal(PLATFORM_PROFILES.kiro.command, 'kiro-cli');

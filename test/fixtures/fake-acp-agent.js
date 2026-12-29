@@ -9,6 +9,11 @@
  *   [ignore-cancel] never finish and ignore session/cancel
  *   [crash]       exit(3) mid-turn
  *   [foreign]     emit an update for a different sessionId first
+ *   [foreign-permission] ask permission for a foreign sessionId mid-turn
+ *   [late-permission] ask permission, end the turn at once, then report
+ *                     the permission outcome as a later update
+ *   [hang-then-permission] hang; on session/cancel ask permission for
+ *                     the same session, then finish cancelled
  * Env: FAKE_ACP_PROTOCOL_VERSION overrides the initialize response version.
  */
 const readline = require('node:readline');
@@ -18,6 +23,31 @@ let sessionSeq = 0;
 let nextAgentId = 1000;
 const pendingPermissions = new Map();
 let hangingPromptId = null;
+let hangingSessionId = null;
+let permissionAfterCancel = false;
+
+function askPermission(sessionId, done) {
+  const permId = nextAgentId++;
+  pendingPermissions.set(permId, done);
+  send({
+    jsonrpc: '2.0',
+    id: permId,
+    method: 'session/request_permission',
+    params: {
+      sessionId,
+      toolCall: { toolCallId: 'tc-1', title: 'Run a command', kind: 'execute', status: 'pending' },
+      options: [
+        { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'deny', name: 'Reject', kind: 'reject_once' },
+      ],
+    },
+  });
+}
+function outcomeText(result) {
+  const outcome = result && result.outcome;
+  return `permission:${outcome ? outcome.outcome : 'none'}`
+    + `${outcome && outcome.optionId ? `:${outcome.optionId}` : ''}`;
+}
 
 function send(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
@@ -76,8 +106,19 @@ rl.on('line', (line) => {
   if (msg.method === 'session/cancel') {
     if (hangingPromptId !== null && !process.env.FAKE_ACP_IGNORE_CANCEL) {
       const id = hangingPromptId;
+      const sessionId = hangingSessionId;
       hangingPromptId = null;
-      send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
+      hangingSessionId = null;
+      if (permissionAfterCancel) {
+        permissionAfterCancel = false;
+        // Late permission request arriving only after cancellation.
+        askPermission(sessionId, (result) => {
+          chunk(sessionId, outcomeText(result), 'm-perm-late-cancel');
+          send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
+        });
+      } else {
+        send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
+      }
     }
     return;
   }
@@ -94,35 +135,42 @@ rl.on('line', (line) => {
       process.stderr.write('fake agent crashing on purpose\n');
       process.exit(3);
     }
+    if (text.includes('[hang-then-permission]')) {
+      hangingPromptId = msg.id;
+      hangingSessionId = sessionId;
+      permissionAfterCancel = true;
+      chunk(sessionId, 'working…', 'm-hang');
+      return;
+    }
     if (text.includes('[hang]') || text.includes('[ignore-cancel]')) {
       if (text.includes('[ignore-cancel]')) process.env.FAKE_ACP_IGNORE_CANCEL = '1';
       hangingPromptId = msg.id;
+      hangingSessionId = sessionId;
       chunk(sessionId, 'working…', 'm-hang');
       return;
     }
     if (text.includes('[foreign]')) {
       chunk('some-other-session', 'not yours', 'm-foreign');
     }
-    if (text.includes('[permission]')) {
-      const permId = nextAgentId++;
-      pendingPermissions.set(permId, (result) => {
-        const outcome = result && result.outcome;
-        chunk(sessionId, `permission:${outcome ? outcome.outcome : 'none'}`
-          + `${outcome && outcome.optionId ? `:${outcome.optionId}` : ''}`, 'm-perm');
+    if (text.includes('[foreign-permission]')) {
+      askPermission('foreign-session', (result) => {
+        chunk(sessionId, outcomeText(result), 'm-perm-foreign');
         send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
       });
-      send({
-        jsonrpc: '2.0',
-        id: permId,
-        method: 'session/request_permission',
-        params: {
-          sessionId,
-          toolCall: { toolCallId: 'tc-1', title: 'Run a command', kind: 'execute', status: 'pending' },
-          options: [
-            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
-            { optionId: 'deny', name: 'Reject', kind: 'reject_once' },
-          ],
-        },
+      return;
+    }
+    if (text.includes('[late-permission]')) {
+      askPermission(sessionId, (result) => {
+        chunk(sessionId, `late-${outcomeText(result)}`, 'm-perm-late');
+      });
+      // End the turn immediately, before the permission answer arrives.
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      return;
+    }
+    if (text.includes('[permission]')) {
+      askPermission(sessionId, (result) => {
+        chunk(sessionId, outcomeText(result), 'm-perm');
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
       });
       return;
     }

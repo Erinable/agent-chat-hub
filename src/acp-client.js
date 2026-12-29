@@ -31,6 +31,18 @@
  *   period for the agent's `cancelled` stop reason before giving up and
  *   terminating the child. Pending permission requests for a cancelled
  *   session are answered with the `cancelled` outcome, as ACP requires.
+ * - Permission policy is consulted ONLY for a request that arrives
+ *   inside a known session's active, non-cancelled prompt turn, and the
+ *   turn is re-checked after an async policy resolves: foreign/unknown
+ *   sessions, requests between turns, and late requests after cancel or
+ *   turn end are answered `cancelled` without calling the policy, so an
+ *   explicit allow can never leak outside the turn it was granted in.
+ * - Transport failures are contained: an asynchronous stdin error
+ *   (e.g. EPIPE when the agent closes its stdin but keeps running)
+ *   rejects pending requests and terminates the child instead of
+ *   crashing the parent with an unhandled stream error. Protocol
+ *   frames are size-bounded, and raw child stderr is kept out of public
+ *   error messages.
  *
  * Platform profiles below only record the documented launch commands for
  * fx / Kiro CLI / Cline / Antigravity CLI. They are NOT evidence that any
@@ -40,6 +52,10 @@
 const { spawn } = require('node:child_process');
 
 const PROTOCOL_VERSION = 1;
+// Upper bound for one newline-delimited protocol frame (and for the
+// not-yet-terminated receive buffer). A peer that never sends '\n'
+// must not grow parent memory without limit.
+const MAX_FRAME_BYTES = 1024 * 1024;
 
 const PLATFORM_PROFILES = Object.freeze({
   fx: Object.freeze({
@@ -149,6 +165,7 @@ class AcpClient {
     this.exitInfo = null;
     this.initialized = null;
     this.buffer = '';
+    this.closing = false;
   }
 
   start() {
@@ -161,21 +178,55 @@ class AcpClient {
     this.child = child;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => this.#onData(chunk));
+    child.stdout.on('error', (err) => this.#onTransportError('stdout', err));
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-4096);
     });
+    child.stderr.on('error', (err) => this.#onTransportError('stderr', err));
+    // A child that closes its stdin but keeps running makes the next
+    // write fail asynchronously with EPIPE; without this handler that
+    // is an unhandled stream 'error' and crashes the parent process.
+    child.stdin.on('error', (err) => this.#onTransportError('stdin', err));
     child.on('error', (err) => this.#onExit(null, null, err));
     child.on('exit', (code, signal) => this.#onExit(code, signal, null));
     return this;
+  }
+
+  /**
+   * Controlled teardown for a broken stdio transport: reject every
+   * pending request, drop pending permissions, and terminate the
+   * child so it cannot linger holding a half-open protocol. Raw child
+   * stderr is deliberately not copied into the public error message.
+   */
+  #onTransportError(stream, err) {
+    if (this.exitInfo || this.closing) return;
+    const detail = err ? String(err.code || err.message || err) : 'unknown';
+    this.exitInfo = { code: null, signal: null, error: `${stream}: ${detail}` };
+    const failure = new AcpExitError(
+      `ACP agent transport failed (${stream} ${detail})`,
+      this.exitInfo,
+    );
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(failure);
+    }
+    this.pending.clear();
+    this.pendingPermissions.clear();
+    if (this.child) {
+      try { this.child.kill('SIGTERM'); } catch { /* already gone */ }
+      const hard = setTimeout(() => {
+        try { this.child.kill('SIGKILL'); } catch { /* gone */ }
+      }, 500);
+      if (hard.unref) hard.unref();
+    }
   }
 
   #onExit(code, signal, err) {
     if (this.exitInfo) return;
     this.exitInfo = { code, signal, error: err ? String(err.message || err) : null };
     const failure = new AcpExitError(
-      `ACP agent exited (code=${code} signal=${signal})`
-        + (this.stderrTail ? `: ${this.stderrTail.trim().split('\n').pop()}` : ''),
+      `ACP agent exited (code=${code} signal=${signal})`,
       this.exitInfo,
     );
     for (const entry of this.pending.values()) {
@@ -188,8 +239,25 @@ class AcpClient {
 
   #onData(chunk) {
     this.buffer += chunk;
+    if (this.buffer.length > MAX_FRAME_BYTES
+      && this.buffer.indexOf('\n') < 0) {
+      this.buffer = '';
+      if (this.onProtocolError) {
+        this.onProtocolError({ kind: 'frame-too-large', limit: MAX_FRAME_BYTES });
+      }
+      this.#onTransportError('stdout', new Error('protocol frame exceeds size limit'));
+      return;
+    }
     let idx;
     while ((idx = this.buffer.indexOf('\n')) >= 0) {
+      if (idx > MAX_FRAME_BYTES) {
+        this.buffer = '';
+        if (this.onProtocolError) {
+          this.onProtocolError({ kind: 'frame-too-large', limit: MAX_FRAME_BYTES });
+        }
+        this.#onTransportError('stdout', new Error('protocol frame exceeds size limit'));
+        return;
+      }
       const line = this.buffer.slice(0, idx).trim();
       this.buffer = this.buffer.slice(idx + 1);
       if (!line) continue;
@@ -257,6 +325,17 @@ class AcpClient {
         this.pendingPermissions.delete(msg.id);
         this.#write({ jsonrpc: '2.0', id: msg.id, result });
       };
+      // The policy may only speak for a request inside a known
+      // session's active, non-cancelled turn. Foreign/unknown
+      // sessions, requests between turns, and late requests after
+      // cancel or turn end are cancelled without consulting it, so
+      // an explicit allow can never be granted outside its turn.
+      const session = this.sessions.get(params.sessionId);
+      const turn = session ? session.activeTurn : null;
+      if (!turn || turn.cancelled || turn.ended) {
+        respond({ outcome: { outcome: 'cancelled' } });
+        return;
+      }
       this.pendingPermissions.set(msg.id, { sessionId: params.sessionId, respond });
       (async () => {
         let result;
@@ -265,6 +344,14 @@ class AcpClient {
             result = await this.onPermissionRequest(params);
           } catch {
             result = null;
+          }
+          // Re-check after the async policy resolves: if the turn was
+          // cancelled or ended meanwhile, its answer no longer counts
+          // (cancel() may already have answered `cancelled`; respond
+          // is idempotent, so this cannot double-answer either).
+          if (turn.cancelled || turn.ended || session.activeTurn !== turn) {
+            respond({ outcome: { outcome: 'cancelled' } });
+            return;
           }
           result = this.#validatePermissionResult(result, params);
         } else {
@@ -298,8 +385,12 @@ class AcpClient {
 
   #write(obj) {
     if (!this.child || this.exitInfo) return false;
+    const stdin = this.child.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded) return false;
     try {
-      this.child.stdin.write(`${JSON.stringify(obj)}\n`);
+      // Async write failures (EPIPE) surface via the stdin 'error'
+      // handler installed in start(), which rejects pending work.
+      stdin.write(`${JSON.stringify(obj)}\n`);
       return true;
     } catch {
       return false;
@@ -384,7 +475,7 @@ class AcpClient {
     const blocks = typeof prompt === 'string'
       ? [{ type: 'text', text: prompt }]
       : prompt;
-    const turn = { updates: [] };
+    const turn = { updates: [], cancelled: false, ended: false };
     session.activeTurn = turn;
     const limit = timeoutMs === undefined ? this.requestTimeoutMs : timeoutMs;
     try {
@@ -401,7 +492,10 @@ class AcpClient {
         text,
       };
     } finally {
-      session.activeTurn = null;
+      // Mark ended before clearing so a permission policy still in
+      // flight observes the turn as over when it resolves.
+      turn.ended = true;
+      if (session.activeTurn === turn) session.activeTurn = null;
     }
   }
 
@@ -452,6 +546,8 @@ class AcpClient {
 
   /** Cancel the active turn on a session (ACP session/cancel). */
   cancel(sessionId) {
+    const session = this.sessions.get(sessionId);
+    if (session && session.activeTurn) session.activeTurn.cancelled = true;
     for (const pending of [...this.pendingPermissions.values()]) {
       if (pending.sessionId === sessionId) {
         pending.respond({ outcome: { outcome: 'cancelled' } });
@@ -466,6 +562,7 @@ class AcpClient {
 
   async close() {
     if (!this.child || this.exitInfo) return;
+    this.closing = true;
     const child = this.child;
     try { child.stdin.end(); } catch { /* already closed */ }
     const exited = new Promise((resolve) => child.once('exit', resolve));
