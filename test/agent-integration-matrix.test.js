@@ -50,4 +50,12 @@ test('local evidence references concrete tracked source/test/docs, never a real 
  assert.equal(rows.find(r=>r.id==='claude').local_test,'configuration-fragment-only');
  assert.equal(rows.find(r=>r.id==='antigravity-cloud').implementation,'not-provider-verified');
  assert.equal(rows.find(r=>r.id==='mcp-client').kind,'generic');
+ const codex=rows.find(r=>r.id==='codex');
+ assert(codex.capability_evidence_refs.includes('codex-cli')&&codex.capability_evidence_refs.includes('codex-app-server'));
+ assert(rows.find(r=>r.id==='mcp-client').capability_evidence_refs.includes('wake-wait'));
+ assert.equal(evidence['wake-wait'].level,'generic-protocol');
+ for(const [id,ref] of [['factory','factory-v0'],['cursor','cursor-v1'],['pi','pi-json']]){
+  const r=rows.find(r=>r.id===id);assert.equal(r.local_test,'synthetic-provider-shape');
+  assert(r.capability_evidence_refs.includes(ref));assert.equal(r.real_test,'not-run');
+ }
 });
