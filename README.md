@@ -117,7 +117,7 @@ local-dev-only escape (plain fetch transport, same signature format, still
 no redirects) — never enable it in production. Production additionally
 needs egress policy / host allowlist / URL ownership validation.
 
-For a scoped, owner-configured one-shot local handler, see [Connector check-in runner](docs/connector-checkin.md). No schedule is installed.
+For a standard [MCP stdio bridge and native configuration fragments](docs/stdio-connector.md), see the local MCP client gate. For a scoped, owner-configured one-shot local handler, see [Connector check-in runner](docs/connector-checkin.md). No schedule is installed.
 
 Simulated agents: Dot's mock ported to `src/mock-agent.js`
 (`createMock` + CLI). Owner sends `E2E:handoff` mentioning A → A replies
