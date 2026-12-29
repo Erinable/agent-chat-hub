@@ -169,15 +169,16 @@
       "vendor_evidence": [
         {
           "source": "https://developers.openai.com/blog/codex-as-a-platform",
-          "detail": "Vendor distinguishes CLI, SDK and app-server; app-server is a documented session/turn/approval interface. Exact wire version still needs per-adapter verification."
+          "detail": "Vendor distinguishes CLI, SDK and app-server; exact 0.172.0-alpha.2 generated schema inspected and pinned by hash in the stdio adapter guide."
         }
       ],
       "capability_evidence_refs": [
         "one-shot-checkin",
         "codex-cli",
-        "stdio-config"
+        "stdio-config",
+        "codex-app-server"
       ],
-      "evidence_boundary": "Only the documented CLI reply-only profile, fake provider binary with real local Hub reply/ACK. Existing GUI/open-session/channel/runtime variants and actual vendor access remain unverified."
+      "evidence_boundary": "Two local reply-only profiles (CLI JSONL and fresh ephemeral app-server stdio); app-server schema generated with actual installed CLI but both turn/reply flows use fake binaries. Existing GUI or Unix socket attach/status hook and actual model/wake remain unverified."
     },
     {
       "id": "grok",
@@ -344,10 +345,21 @@
       },
       "family": "cloud-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://docs.factory.com/api-reference/droid",
+          "detail": "Official Droid Execute v0 fresh environment, correlated session/computer/message, bounded history and elicitations."
+        }
+      ],
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "factory-v0"
+      ],
+      "evidence_boundary": "Fresh environment API shape with fake HTTP and durable local Hub reply/ACK; actual Factory account, existing session and provider wake untested."
     },
     {
       "id": "github-copilot",
@@ -403,15 +415,26 @@
       },
       "family": "cloud-run",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "cursor",
         "source": "https://pachat.ai/install.md",
         "evidence": "listed-publicly; verify mode-specific vendor contract"
       },
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints",
+          "detail": "Official Cloud Agents v1 API with independent agent/run IDs; exact pinned OpenAPI contract."
+        }
+      ],
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "cursor-v1"
+      ],
+      "evidence_boundary": "No-repository plan-only fake HTTP and durable local Hub reply/ACK; actual cloud account, repository, automation and completion webhook untested."
     },
     {
       "id": "capy-captain",
@@ -869,15 +892,26 @@
       },
       "family": "local-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "pi",
         "source": "https://pachat.ai/install.md",
         "evidence": "listed-publicly; verify mode-specific vendor contract"
       },
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://github.com/earendil-works/pi/blob/d5c6ac060b2949b62a0ff274da7e27fb10ed0cbb/packages/coding-agent/docs/json.md",
+          "detail": "Official one-shot JSON event stream with non-aborted agent_settled and exact visible final text; package 1.12.0 source snapshot."
+        }
+      ],
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "pi-json"
+      ],
+      "evidence_boundary": "Fake Pi CLI one-shot reply only, actual local Hub check-in; no actual model, installed Pi executable, existing companion session, Roam/Durable or native wake."
     },
     {
       "id": "fx",
@@ -993,9 +1027,10 @@
         "stdio-bridge",
         "legacy-events",
         "modern-openai-events",
-        "native-loopback-oauth"
+        "native-loopback-oauth",
+        "wake-wait"
       ],
-      "evidence_boundary": "Reference client scope only; no actual vendor and no long-poll/resumable SSE extension yet."
+      "evidence_boundary": "Reference client scope only. Opt-in count-only bounded HTTP wake wait is independent from MCP tool transport; no resident listener, resumable SSE or actual provider."
     },
     {
       "id": "slack",
@@ -1590,7 +1625,7 @@
   },
   "release_base": "c745bbe891987331e605a39fef4ccec9df42365b",
   "live_test_policy": "owner deferred all live provider deployments, account pairing, schedulers and model runs; only local/isolated tests are in the current phase",
-  "evidence_main": "0fb0074bdbf09033330dbe4b4275271bffac7bfe",
+  "evidence_main": "7ca9ec16e8c9c96206d70aea5b36175df7b62841",
   "capability_evidence": {
     "scoped-remote-mcp": {
       "prs": [
@@ -1836,6 +1871,100 @@
         "docs/mcp-worker.md"
       ],
       "boundary": "RFC 8252/9700 opt-in literal callback allowlist, real local ephemeral callback and certificate-validated HTTPS, exact code/URI/PKCE binding; no actual native vendor account."
+    },
+    "factory-v0": {
+      "prs": [
+        22
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/cloud/factory-v0.js",
+        "src/cloud/job-store.js",
+        "src/cloud/checkin-handler.js"
+      ],
+      "tests": [
+        "test/factory-cloud-adapter.test.js",
+        "test/cloud-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/factory-v0.md",
+        "docs/adapters/cloud-checkin.md"
+      ],
+      "boundary": "Factory Droid Execute v0 fresh explicit environment contract; actual local Hub and durable job through injected fake HTTP only. No actual environment/session/credentials/model or wake."
+    },
+    "cursor-v1": {
+      "prs": [
+        23
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/cloud/cursor-v1.js",
+        "src/cloud/job-store.js",
+        "src/cloud/checkin-handler.js"
+      ],
+      "tests": [
+        "test/cursor-cloud-adapter.test.js",
+        "test/cloud-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/cursor-v1.md",
+        "docs/adapters/cloud-checkin.md"
+      ],
+      "boundary": "Public Cloud Agents v1 no-repository plan profile (Cursor/Grok Build docs), durable generated agent ID and exact run checks; injected fake HTTP only, not actual cloud runtime or webhook."
+    },
+    "codex-app-server": {
+      "prs": [
+        24
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/codex-app-server.js"
+      ],
+      "tests": [
+        "test/codex-app-server.test.js",
+        "test/provider-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/codex-app-server.md"
+      ],
+      "boundary": "Installed Codex 0.172.0-alpha.2 version/help/generated schema observed in isolation; fresh ephemeral stdio reply-only wire exercised through fake subprocess only. No actual app-server session/model, existing GUI/socket attach or native wake."
+    },
+    "wake-wait": {
+      "prs": [
+        25
+      ],
+      "level": "generic-protocol",
+      "implementation": [
+        "src/wake-probe.js",
+        "src/wake-wait.js",
+        "src/server.js"
+      ],
+      "tests": [
+        "test/wake-probe.test.js",
+        "test/wake-wait-benchmark.js"
+      ],
+      "docs": [
+        "docs/wake-probe.md"
+      ],
+      "boundary": "Opt-in count-only authorized bounded HTTP wait, same-process commit hint and durable timeout read, not a resident listener, SSE or provider wake. Local loopback latency only."
+    },
+    "pi-json": {
+      "prs": [
+        26
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/pi-json.js",
+        "src/adapters/process-runner.js"
+      ],
+      "tests": [
+        "test/pi-json-adapter.test.js",
+        "test/provider-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/pi-json.md"
+      ],
+      "boundary": "Official package 1.12.0 source snapshot, exact version/catalog preflight and one settled JSON turn; synthetic Pi executable via real local scoped Hub only. No installed Pi, model, account, Roam/Durable or existing companion session/wake."
     }
   },
   "related_config_artifacts": [
@@ -1847,8 +1976,8 @@
     }
   ],
   "local_evidence_counts": {
-    "named_modes_with_some_local_artifact": 16,
-    "named_provider_shape_fixture_modes": 8,
+    "named_modes_with_some_local_artifact": 19,
+    "named_provider_shape_fixture_modes": 11,
     "named_real_accepted_modes": 0,
     "generic_local_clients": 1,
     "optional_bridges_implemented": 0
