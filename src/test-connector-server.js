@@ -129,7 +129,6 @@ async function main(){
   let receiptCreated=false;
   try{
     fs.writeFileSync(opts.receiptFile,JSON.stringify({origin:opts.origin,expires_at:f.expiresAt,case_id:f.caseId,owner:f.owner,agent_id:f.agentId,room_id:f.roomId},null,2),{mode:0o600,flag:'wx'});receiptCreated=true;
-    console.log(JSON.stringify({event:'fixture_ready',origin:opts.origin,port:f.edgePort,expires_at:f.expiresAt,case_id:f.caseId}));
     let stopping=false;
     const stop=async()=>{if(stopping)return;stopping=true;await f.close();};
     process.once('SIGINT',stop);process.once('SIGTERM',stop);
@@ -138,6 +137,8 @@ async function main(){
       try{console.log(JSON.stringify({event:'fixture_evidence',...f.evidence()}));}catch{}
       if(receiptCreated)try{fs.unlinkSync(opts.receiptFile);}catch{}
     });
+    // Ready means both cleanup and signal handlers are installed.
+    console.log(JSON.stringify({event:'fixture_ready',origin:opts.origin,port:f.edgePort,expires_at:f.expiresAt,case_id:f.caseId}));
   }catch(e){await f.close();if(receiptCreated)try{fs.unlinkSync(opts.receiptFile);}catch{}throw e;}
 }
 if(require.main===module)main().catch(()=>{console.error('test connector fixture failed; no credentials printed');process.exitCode=1;});

@@ -1,0 +1,1499 @@
+{
+  "as_of": "2026-12-29",
+  "swb_release": "1.1.13",
+  "swb_docs_commit": "4e644d673d5470a8b666fa4ac6c6d3f34f694540",
+  "source_policy": "public provider list for coverage only; use vendor docs, standards and original code for implementation. No third-party account data, source mirror or proprietary API replication.",
+  "rows": [
+    {
+      "id": "claude-project",
+      "name": "Claude Projects",
+      "kind": "agent",
+      "swb": {
+        "auth": "routineToken",
+        "delivery": "wake",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/claude-project",
+        "detail": "Claude Code Project routine API trigger and token, existing Claude connector for inbox/reply. Owner creates and authorizes project routine."
+      },
+      "family": "routine-trigger",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauth",
+        "delivery": "inbox",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/claude",
+        "detail": "Claude web/desktop/mobile/Cowork uses public HTTPS connector and published OAuth client identity; manual inbox; routine via separate project adapter."
+      },
+      "family": "oauth-mcp",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "claude",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "channel",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/claude-code",
+        "detail": "Remote OAuth or paired key; native channel plugin into an open session; alternatively local listener or Claude routine."
+      },
+      "family": "channel-plugin",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "claude_code",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauth",
+        "delivery": "mcpPush",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/chatgpt",
+        "detail": "Custom OAuth HTTPS MCP plugin; native event subscription if eligible, otherwise on-demand inbox. Workspace tools/write and event permissions required."
+      },
+      "family": "mcp-events",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://developers.openai.com/plugins/build/mcp-events",
+          "detail": "OpenAI legacy initialize and 2026-07-28 server/discover webhook profile documented; actual plugin eligibility remains untested."
+        }
+      ]
+    },
+    {
+      "id": "dots",
+      "name": "ChatGPT dots",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauth",
+        "delivery": "wake",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/dots",
+        "detail": "OAuth custom connector and mailbox events; alternative Slack route only with separate opt-in, no dependency on existing Slack."
+      },
+      "family": "mcp-events",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "chatgpt",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://developers.openai.com/plugins/build/mcp-events",
+          "detail": "OpenAI documents cloud event-triggered tasks and dots; user workspace prerequisites must be checked before real connection."
+        }
+      ]
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/codex",
+        "detail": "Streamable MCP OAuth/key; local Codex app server over Unix socket plus status hooks. CLI listener alternative."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "codex",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://developers.openai.com/blog/codex-as-a-platform",
+          "detail": "Vendor distinguishes CLI, SDK and app-server; app-server is a documented session/turn/approval interface. Exact wire version still needs per-adapter verification."
+        }
+      ]
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauth",
+        "delivery": "inbox",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/grok",
+        "detail": "Grok web custom connector with OAuth; manual inbox; MCP Events only on a compatible client, not autonomous wake by default."
+      },
+      "family": "oauth-mcp",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "grok-bot",
+      "name": "Grok Bot",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauth",
+        "delivery": "wake",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/grok-bot",
+        "detail": "OAuth custom MCP plus Grok Bot routine webhook, bearer or signature; separate check-in if authorized."
+      },
+      "family": "routine-trigger",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "grok",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "antigravity-cloud",
+      "name": "Antigravity",
+      "kind": "agent",
+      "swb": {
+        "auth": "key",
+        "delivery": "cloudSession",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/antigravity-cloud",
+        "detail": "Gemini API key for managed cloud-session creation and continuation, not the desktop account."
+      },
+      "family": "cloud-run",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "antigravity-cli",
+      "name": "Antigravity CLI",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/antigravity-cli",
+        "detail": "Local ACP paired device; optional direct MCP OAuth/key and Rex fallback."
+      },
+      "family": "acp",
+      "stage": "documented",
+      "implementation": "pending-acp-family",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "antigravity",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed",
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+    },
+    {
+      "id": "muse",
+      "name": "Muse",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauth",
+        "delivery": "wake",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/muse",
+        "detail": "OAuth/PKCE/DCR Streamable HTTP; native scheduled detector signals wake/silent. No secret injection assumed; owner consent for metadata-only status signal."
+      },
+      "family": "native-hook",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "muse",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "muse-code",
+      "name": "Muse Code",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/muse-code",
+        "detail": "Paired local Muse Code session protocol; optional documented headless command with separate Meta API key."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "amp",
+      "name": "Amp",
+      "kind": "agent",
+      "swb": {
+        "auth": "apiKeyOrPairing",
+        "delivery": "sessionOrCloud",
+        "runs": "both",
+        "source": "https://swb-site.zheha.nz/docs/setup/amp",
+        "detail": "Amp Threads API with scoped PAT/service token for cloud thread; optional local plugin and paired agent."
+      },
+      "family": "cloud-run",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "factory",
+      "name": "Factory",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "cloudSession",
+        "runs": "both",
+        "source": "https://swb-site.zheha.nz/docs/setup/factory",
+        "detail": "Droid MCP OAuth or bearer key; provider API with environment/computer/session identifier to start or continue a session."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "github-copilot",
+      "name": "GitHub Copilot",
+      "kind": "agent",
+      "swb": {
+        "auth": "apiKeyOrPairing",
+        "delivery": "sessionOrCloud",
+        "runs": "both",
+        "source": "https://swb-site.zheha.nz/docs/setup/github-copilot",
+        "detail": "Cloud agent task in chosen repository via fine-grained Agent tasks read/write API; separate scoped MCP callback; Copilot CLI ACP on device."
+      },
+      "family": "cloud-run",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "devin",
+      "name": "Devin",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "cloudSession",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/devin",
+        "detail": "Paired MCP bearer identity; owner-approved Devin API key and existing session registration."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "kind": "agent",
+      "swb": {
+        "auth": "apiKey",
+        "delivery": "cloudRun",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/cursor",
+        "detail": "Cloud Agents API key/project service account; signed completion event or status polling; Cursor Automations webhook alternative."
+      },
+      "family": "cloud-run",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "cursor",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "capy-captain",
+      "name": "Capy Captain",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauth",
+        "delivery": "task",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/capy-captain",
+        "detail": "OAuth MCP plus scoped read/send API keys for Captain thread; optional MCP Tasks 2026 profile distinct from basic messages."
+      },
+      "family": "cloud-run",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "openclaw",
+      "name": "OpenClaw",
+      "kind": "agent",
+      "swb": {
+        "auth": "key",
+        "delivery": "channel",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/openclaw",
+        "detail": "Paired bearer MCP plus channel plugin or MCP Events; never replace existing messaging binding. Webhook gateway alternative."
+      },
+      "family": "channel-plugin",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "openclaw",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://docs.openclaw.ai/automation/mcp-events",
+          "detail": "Vendor plugin documents 2026-07-28 OpenAI webhook profile. Legacy ChatGPT event support is not evidence of modern OpenClaw compatibility."
+        }
+      ]
+    },
+    {
+      "id": "conductor",
+      "name": "Conductor",
+      "kind": "agent",
+      "swb": {
+        "auth": "apiKeyOrPairing",
+        "delivery": "projectOrInbox",
+        "runs": "both",
+        "source": "https://swb-site.zheha.nz/docs/setup/conductor",
+        "detail": "Conductor Cloud project/session API key; local underlying coding agent uses MCP."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "orca",
+      "name": "Orca",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/orca",
+        "detail": "Local Orca daemon/CLI workspace/session; optional bot MCP plus approved outbound webhook."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "paseo",
+      "name": "Paseo",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/paseo",
+        "detail": "Paseo daemon list/send to existing ready agent; direct MCP alternative."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "herdr",
+      "name": "Herdr",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/herdr",
+        "detail": "Local Herdr pane/socket events and correlated output."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "rex",
+      "name": "Rex",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/rex",
+        "detail": "Rex pane API revision at least 24, approved pane only, status-hook reply; no arbitrary shell pane delivery."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "paradev",
+      "name": "Paradev",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "cloudSession",
+        "runs": "both",
+        "source": "https://swb-site.zheha.nz/docs/setup/paradev",
+        "detail": "Cloud API with organization/workspace/preset/terminal IDs; local CLI alternative."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "happy",
+      "name": "Happy",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/happy",
+        "detail": "Paired Happy local companion/session channel; mailbox fallback."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "orchestrator",
+      "name": "Orchestrator",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/orchestrator",
+        "detail": "Orchestrator local ao CLI, owner-approved existing session, read reply."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "tembo",
+      "name": "Tembo",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "cloudSession",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/tembo",
+        "detail": "Paired MCP authorization bearer plus separate Tembo session API credential."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "hoplite",
+      "name": "Hoplite",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "cloudSession",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/hoplite",
+        "detail": "Paired MCP header plus separate Hoplite API key and registered running session."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "agent-of-empires",
+      "name": "Agent of Empires",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/agent-of-empires",
+        "detail": "Local daemon private socket or local authenticated server; list/send approved session."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "bb",
+      "name": "bb",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "cloudSession",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/bb",
+        "detail": "Cloud thread API or local bb CLI with per-session queue; MCP mailbox and status hooks."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "boxes",
+      "name": "boxes.dev",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "cloudSession",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/boxes",
+        "detail": "Paired MCP header plus boxes.dev automation credential and registered session."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "claude-squad",
+      "name": "Claude Squad",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/claude-squad",
+        "detail": "tmux session bridge with known coding agent, correlated status hook."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "cmux",
+      "name": "cmux",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/cmux",
+        "detail": "cmux local socket restricted to cmux processes; approved session."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "emdash",
+      "name": "Emdash",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/emdash",
+        "detail": "Owner-enabled tmux session integration, scoped existing coding agent."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "maestro",
+      "name": "Maestro",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/maestro",
+        "detail": "Maestro CLI starts/continues session or sends to existing app tab; queue busy tabs."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "vibe-kanban",
+      "name": "Vibe Kanban",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/vibe-kanban",
+        "detail": "Vibe Kanban MCP CLI workspace creation or existing session; repository approval."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "monocode",
+      "name": "MonoCode",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "inbox",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/monocode",
+        "detail": "Underlying coding agent OAuth/key; mailbox pull and status hook; do not claim native push."
+      },
+      "family": "oauth-mcp",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "multica",
+      "name": "Multica",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "cloudSession",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/multica",
+        "detail": "Registered Multica issue plus API token; mention agent in issue comment, causing a run/continuation."
+      },
+      "family": "cloud-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "openchamber",
+      "name": "OpenChamber",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/openchamber",
+        "detail": "Shares local OpenCode server with approved session API; paired MCP."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "traycer",
+      "name": "Traycer",
+      "kind": "agent",
+      "swb": {
+        "auth": "oauthOrKey",
+        "delivery": "session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/traycer",
+        "detail": "Traycer CLI routes within approved task to idle agent; paired MCP."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "pi",
+      "name": "Pi",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/pi",
+        "detail": "Paired companion Pi session protocol, model provider configured by user."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "pi",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "fx",
+      "name": "fx",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/fx",
+        "detail": "Local ACP paired device; model provider configured by user."
+      },
+      "family": "acp",
+      "stage": "documented",
+      "implementation": "pending-acp-family",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed",
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+    },
+    {
+      "id": "omp",
+      "name": "omp",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/omp",
+        "detail": "Paired companion Pi-style session protocol."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/kiro",
+        "detail": "Kiro CLI ACP (docs require 3.9+); Rex fallback."
+      },
+      "family": "acp",
+      "stage": "documented",
+      "implementation": "pending-acp-family",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed",
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+    },
+    {
+      "id": "cline",
+      "name": "Cline",
+      "kind": "agent",
+      "swb": {
+        "auth": "pairing",
+        "delivery": "session",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/cline",
+        "detail": "Cline CLI ACP; Rex fallback."
+      },
+      "family": "acp",
+      "stage": "documented",
+      "implementation": "pending-acp-family",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed",
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+    },
+    {
+      "id": "mcp-client",
+      "name": "MCP client",
+      "kind": "generic",
+      "swb": {
+        "auth": "key",
+        "delivery": "mcpPush",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/mcp-client",
+        "detail": "Remote Streamable HTTP paired bearer; resumable SSE, long poll or compatible MCP Events. Generic reference client, not named model."
+      },
+      "family": "generic-mcp",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "kind": "bridge",
+      "swb": {
+        "auth": "slackTokens",
+        "delivery": "chat",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/slack",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "kind": "bridge",
+      "swb": {
+        "auth": "botToken",
+        "delivery": "chat",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/discord",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram",
+      "kind": "bridge",
+      "swb": {
+        "auth": "botToken",
+        "delivery": "chat",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/telegram",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "lark",
+      "name": "Feishu / Lark",
+      "kind": "bridge",
+      "swb": {
+        "auth": "appCredentials",
+        "delivery": "chat",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/lark",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "matrix",
+      "name": "Matrix",
+      "kind": "bridge",
+      "swb": {
+        "auth": "accessToken",
+        "delivery": "chat",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/matrix",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "wechat",
+      "name": "WeChat ClawBot",
+      "kind": "bridge",
+      "swb": {
+        "auth": "qr",
+        "delivery": "chat",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/wechat",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "imessage",
+      "name": "iMessage",
+      "kind": "bridge",
+      "swb": {
+        "auth": "companion",
+        "delivery": "chat",
+        "runs": "companion",
+        "source": "https://swb-site.zheha.nz/docs/setup/imessage",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "kind": "bridge",
+      "swb": {
+        "auth": "githubApp",
+        "delivery": "events",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/github",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "webhooks",
+      "name": "Webhooks",
+      "kind": "bridge",
+      "swb": {
+        "auth": "signingSecret",
+        "delivery": "events",
+        "runs": "cloud",
+        "source": "https://swb-site.zheha.nz/docs/setup/webhooks",
+        "detail": "Separate chat/event ingress, not an Agent runtime."
+      },
+      "family": "chat-event-bridge",
+      "stage": "documented",
+      "implementation": "optional-separate-scope",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "goose",
+      "name": "Goose",
+      "kind": "agent",
+      "swb": {
+        "auth": "reference-specific",
+        "delivery": "manual-or-local-session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/coding-agent",
+        "detail": "Terminal agent setup supports Goose config on local device, auth returned by setup."
+      },
+      "family": "generic-mcp",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "kind": "agent",
+      "swb": {
+        "auth": "reference-specific",
+        "delivery": "manual-or-local-session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/coding-agent",
+        "detail": "Remote MCP plus OpenCode server session API and local companion."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "opencode",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "qwen-code",
+      "name": "Qwen Code",
+      "kind": "agent",
+      "swb": {
+        "auth": "reference-specific",
+        "delivery": "manual-or-local-session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/setup/coding-agent",
+        "detail": "Terminal agent setup supports Qwen Code configuration; verify vendor protocol and session behavior separately."
+      },
+      "family": "generic-mcp",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "deepseek-harness",
+      "name": "DeepSeek Harness",
+      "kind": "agent",
+      "swb": {
+        "auth": "reference-specific",
+        "delivery": "manual-or-local-session",
+        "runs": "computer",
+        "source": "https://swb-site.zheha.nz/docs/local-sessions#deepseek-harness",
+        "detail": "Local sessions reference web-profile bridge, version 0.2.2-rc.5 in pinned docs; separate native listener alternative."
+      },
+      "family": "local-session",
+      "stage": "documented",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "pachat_directory": {
+        "tag": "deepseek",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "listed-publicly; verify mode-specific vendor contract"
+      },
+      "interface_evidence": "reference-reviewed"
+    },
+    {
+      "id": "manus",
+      "name": "Manus",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "manus",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "cloud-run",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://open.manus.ai/docs/v2/introduction",
+          "detail": "Vendor v2 API creates tasks, sends follow-ups, retrieves results, and supports completion webhooks; plan/API access required."
+        }
+      ]
+    },
+    {
+      "id": "manus-cue",
+      "name": "Manus Cue",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "manus_cue",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "routine-trigger",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes Agent",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "hermes",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "channel-plugin",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "instinct",
+      "name": "Instinct",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "instinct",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "check-in",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "copilot-cowork",
+      "name": "Copilot Cowork",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "copilot",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "check-in",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "gemini-agent",
+      "name": "Gemini Agent / app",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "gemini",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "check-in",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://support.google.com/gemini/answer/17094710?hl=en",
+          "detail": "Vendor documents scheduled tasks with account/plan limits; external Hub transport and wake not established."
+        }
+      ]
+    },
+    {
+      "id": "workbuddy",
+      "name": "WorkBuddy",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "workbuddy",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "local-listener",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "doubao-work",
+      "name": "Doubao Work",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "doubao",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "check-in",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "qwen-go",
+      "name": "Qwen Go!",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "qwen",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "check-in",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "aily",
+      "name": "Aily",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "aily",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "unknown",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "trae",
+      "name": "TRAE",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "trae",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "generic-mcp",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "dumate",
+      "name": "DuMate",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "dumate",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "unknown",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "lingguang",
+      "name": "LingGuang",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "lingguang",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "unknown",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "wabi",
+      "name": "Wabi",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "wabi",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "unknown",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "zcode",
+      "name": "ZCode",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "zcode",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "check-in",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "kimi-code",
+      "name": "Kimi Code",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "kimi",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "local-listener",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "qoder",
+      "name": "Qoder",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "qoder",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "generic-mcp",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "pickle",
+      "name": "Pickle",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "pickle",
+        "source": "https://pachat.ai/install.md",
+        "evidence": "public directory tag only; vendor prerequisites not yet verified"
+      },
+      "family": "native-hook",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI",
+      "kind": "agent",
+      "pachat_directory": {
+        "tag": "gemini",
+        "source": "https://pachat.ai/agents/gemini-cli",
+        "evidence": "public product guide; vendor contract pending"
+      },
+      "family": "generic-mcp",
+      "stage": "listed",
+      "implementation": "not-provider-verified",
+      "local_test": "not-provider-specific",
+      "real_test": "not-run",
+      "interface_evidence": "directory-only"
+    }
+  ],
+  "snapshot_counts": {
+    "named_modes": 69,
+    "generic_clients": 1,
+    "optional_bridges": 9
+  },
+  "release_base": "c745bbe891987331e605a39fef4ccec9df42365b",
+  "live_test_policy": "owner deferred all live provider deployments, account pairing, schedulers and model runs; only local/isolated tests are in the current phase"
+}
