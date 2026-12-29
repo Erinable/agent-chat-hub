@@ -57,6 +57,22 @@ function checkRecord(k,origin){
  if(!k||k.origin!==origin||!/^hbk_[A-Za-z0-9_-]{43}$/.test(k.key||'')||!Number.isSafeInteger(k.key_id)||!Number.isSafeInteger(k.agent_id)||! /^[a-z0-9][a-z0-9-]{0,63}$/.test(k.profile||'')||typeof k.scope!=='string'||!Number.isFinite(Date.parse(k.expires_at)))
   throw Error('invalid connector credential file');
 }
+function createConnectorClient({keyFile,origin:expectedOrigin,allowHttpLoopback=false}){
+ const record=JSON.parse(privateFile(keyFile,8192)),origin=canonicalOrigin(record.origin,allowHttpLoopback);
+ checkRecord(record,origin);
+ if(expectedOrigin&&canonicalOrigin(expectedOrigin,allowHttpLoopback)!==origin)throw Error('credential origin mismatch');
+ const opts={key:record.key};
+ async function identity(){
+  const me=await request(origin,'/connector/whoami',opts);
+  if(['agent_id','key_id','profile','scope','expires_at'].some(field=>me[field]!==record[field]))throw Error('credential identity mismatch');
+  return {...me,origin};
+ }
+ async function call(name,args={}){
+  if(!/^[a-z][a-z0-9_]{0,63}$/.test(name)||!args||typeof args!=='object'||Array.isArray(args))throw Error('invalid tool arguments');
+  return request(origin,'/connector/call',{...opts,method:'POST',body:{name,arguments:args}});
+ }
+ return {identity,call};
+}
 async function main(argv=process.argv.slice(2)){
  const o=parse(argv),file=o['--key-file'];
  if(o.command==='pair'){
@@ -103,4 +119,4 @@ if(require.main===module)main().catch(e=>{const m=String(e?.message||'connector 
  // Never print arbitrary network/JSON parser messages or filesystem paths.
  const allowed=/^(unknown command|duplicate option|invalid option|--key-file is required|option not valid for command|pair requires --origin and --profile|call requires --name|canonical HTTPS origin required|private regular file required \(0600 on POSIX\)|pairing code must be supplied via private stdin or --code-file; do not put it in argv|invalid pairing code input|invalid connector credential file|pairing response identity\/origin mismatch|credential origin mismatch|credential identity mismatch|invalid argument file|tool arguments must be an object|connector HTTP [0-9]{3}(?: \([a-z0-9_]{1,64}\))?)$/;
  console.error(allowed.test(m)?m:'connector failed; no credential printed');process.exitCode=1;});
-module.exports={parse,canonicalOrigin,main};
+module.exports={parse,canonicalOrigin,main,createConnectorClient};
