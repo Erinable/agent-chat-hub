@@ -60,8 +60,10 @@ function checkIdentity(me){
  if(!record(me)||!integer(me.agent_id)||!integer(me.key_id)||typeof me.origin!=='string'||typeof me.scope!=='string'||REQUIRED.some(s=>!me.scope.split(' ').includes(s)))throw new CheckinError('insufficient_connector_scope');
 }
 function choiceFrom(value){
- if(!record(value)||!['reply','skip'].includes(value.kind))throw new CheckinError('invalid_handler_result');
+ if(!record(value)||!['reply','skip','defer','needs_review'].includes(value.kind))throw new CheckinError('invalid_handler_result');
  if(value.kind==='skip'&&Object.keys(value).length===1)return {kind:'skip'};
+ if(['defer','needs_review'].includes(value.kind)&&Object.keys(value).every(k=>['kind','reason'].includes(k))&&
+  typeof value.reason==='string'&&/^[a-z0-9_]{1,64}$/.test(value.reason))return {kind:value.kind,reason:value.reason};
  if(value.kind==='reply'&&Object.keys(value).every(k=>['kind','text'].includes(k))&&typeof value.text==='string'&&value.text.trim()&&value.text.length<=16000)return {kind:'reply',text:value.text};
  throw new CheckinError('invalid_handler_result');
 }
@@ -86,7 +88,7 @@ async function runCheckin({connector,journal,handler,trustedAgentIds=[],maxMessa
   const inbox=await call('inbox',{});
   if(!record(inbox)||!Array.isArray(inbox.rooms))throw new CheckinError('invalid_inbox');
   let rooms=0;
-  for(const room of inbox.rooms){
+  roomLoop: for(const room of inbox.rooms){
    if(!record(room)||!integer(room.room_id)||!Number.isSafeInteger(room.last_acked_seq)||!Number.isSafeInteger(room.last_seq)||room.last_acked_seq<0||room.last_seq<room.last_acked_seq||!Number.isSafeInteger(room.pending_for_me)||room.pending_for_me<0)throw new CheckinError('invalid_inbox');
    journal.clearThrough(token,room.room_id,room.last_acked_seq);
    if(room.paused_at||!room.pending_for_me)continue;
@@ -95,7 +97,7 @@ async function runCheckin({connector,journal,handler,trustedAgentIds=[],maxMessa
    while(ack<stop&&counters.handled<maxMessages){
     if(Date.now()>=deadline){counters.status='bounded';return counters;}
     const page=await call('read_messages',{room_id:room.room_id,after:ack,limit:Math.min(50,maxMessages-counters.handled)});
-    if(page.paused_at){counters.status='paused';break;}
+    if(page.paused_at){if(counters.status!=='pending')counters.status='paused';break;}
     if(Number.isSafeInteger(page.last_acked_seq)&&page.last_acked_seq>ack){journal.clearThrough(token,room.room_id,page.last_acked_seq);counters.status='resnapshot';return counters;}
     if(!Array.isArray(page.messages)||!page.messages.length)throw new CheckinError('empty_prefix');
     const beforePage=ack;
@@ -114,7 +116,15 @@ async function runCheckin({connector,journal,handler,trustedAgentIds=[],maxMessa
       if(!trusted){counters.status='needs_review';return counters;}
       if(!saved){
        const choice=choiceFrom(await handler({agent_id:me.agent_id,message:m}));
-       assertLease();journal.save(token,m,choice,choice.kind==='reply'?stableReplyKey(me.agent_id,room.room_id,m.seq):null);
+       assertLease();
+       // A deferred provider job has not produced a final business
+       // decision. Do not journal it as final or ACK across its gap.
+       if(choice.kind==='defer'){
+        counters.status='pending';counters.deferred=(counters.deferred??0)+1;
+        continue roomLoop; // other independent rooms can still advance
+       }
+       if(choice.kind==='needs_review'){counters.status='needs_review';counters.reason=choice.reason;return counters;}
+       journal.save(token,m,choice,choice.kind==='reply'?stableReplyKey(me.agent_id,room.room_id,m.seq):null);
        saved=journal.decision(room.room_id,m.seq);
       }
      }
