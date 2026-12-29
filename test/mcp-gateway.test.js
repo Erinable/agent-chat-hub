@@ -16,11 +16,11 @@ const {auth}=require('@modelcontextprotocol/sdk/client/auth.js');
 
 const scope='messages:read';
 async function getPort(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const port=s.address().port;await new Promise(r=>s.close(r));return port;}
-async function fixture(fn,{persistent=false}={}){
+async function fixture(fn,{persistent=false,workerEnabled=false,redirectUris=[]}={}){
  const tls=Boolean(process.env.D5_TEST_TLS_CERT);
  const port=await getPort(), origin=(tls?'https':'http')+'://127.0.0.1:'+port, resource=origin+'/mcp';
  const dir=persistent?fs.mkdtempSync(path.join(os.tmpdir(),'hub-mcp-db-')):null;
- const opts={dbPath:dir?path.join(dir,'state.db'):':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:!tls};
+ const opts={dbPath:dir?path.join(dir,'state.db'):':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:!tls,mcpWorkerEnabled:workerEnabled,mcpRedirectUris:tls&&redirectUris.length===0?[callback]:redirectUris};
  let app=createApp(opts);
  const backend=await app.listen(tls?0:port);
  let proxy;
@@ -47,7 +47,7 @@ async function fixture(fn,{persistent=false}={}){
   const ar=await room(a,ag,'A room'),br=await room(b,other,'B room');
   const probe=await ok('/api/agents/'+ag.agent.id+'/wake-probe',{method:'POST',bearer:a.token,body:{}});
   const f={app,origin,resource,request,ok,a,b,ag,other,ar,br,probe};
-  f.restart=async()=>{assert(persistent&&!tls);await app.close();app=createApp(opts);await app.listen(port);f.app=app;};
+  f.restart=async(overrides={})=>{assert(persistent&&!tls);await app.close();Object.assign(opts,overrides);app=createApp(opts);await app.listen(port);f.app=app;};
   await fn(f);
  }finally{if(proxy){proxy.closeAllConnections();await new Promise(r=>proxy.close(r));}await app.close();if(dir)fs.rmSync(dir,{recursive:true,force:true});}
 }
@@ -151,9 +151,9 @@ test('same official SDK flow over certificate-validated local HTTPS reverse prox
   assert.equal(generate.status,0,'fixture certificate generation failed');
   const env={...process.env,D5_TEST_TLS_KEY:key,D5_TEST_TLS_CERT:cert,NODE_EXTRA_CA_CERTS:cert};
   delete env.NODE_TEST_CONTEXT;
-  const result=spawnSync(process.execPath,['--test','--test-name-pattern','^official SDK 1.32.3 discovers',__filename],{env,encoding:'utf8',timeout:20000});
+  const result=spawnSync(process.execPath,['--test','--test-name-pattern','^(official SDK 1.32.3 discovers|D6: explicit worker scopes)',__filename],{env,encoding:'utf8',timeout:20000});
   assert.equal(result.status,0,result.stdout+'\n'+result.stderr);
-  assert.match(result.stdout,/pass 1/);
+  assert.match(result.stdout,/pass 2/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -162,6 +162,7 @@ test('gateway disabled by default, HTTPS origin required unless explicit loopbac
  const port=await app.listen(0);
  try{assert.equal((await fetch('http://127.0.0.1:'+port+'/mcp')).status,404);}finally{await app.close();}
  assert.throws(()=>createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:'http://example.test'}),/HTTPS origin/);
+ assert.throws(()=>createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:'https://example.test'}),/MCP_REDIRECT_URIS/);
 });
 
 test('expired access/code and explicit OAuth revocation',async()=>fixture(async f=>{
@@ -199,3 +200,115 @@ test('authorization code, rotated refresh family, and revocation survive server 
   assert.equal((await refresh(f,c,t.refresh_token)).status,400);
   await f.restart();assert.equal((await rpc(f,r.data.access_token,'tools/list')).status,401);
 },{persistent:true}));
+
+const fullScope='messages:read messages:body messages:send messages:ack';
+function mcpResult(r){assert.equal(r.status,200);assert(r.data.result);return {error:!!r.data.result.isError,data:JSON.parse(r.data.result.content[0].text)};}
+async function fullGrant(f,scopes=fullScope){
+ const c=await register(f,{scope:scopes}),v=verifier();
+ const page=await f.ok(authorizeUrl(f,c,v,{scope:scopes}));assert(page.includes(scopes));
+ const {code}=await consent(f,authorizeUrl(f,c,v,{scope:scopes}));
+ const result=await exchange(f,c,v,code);assert.equal(result.status,200);assert.equal(result.data.scope,scopes);
+ return {client:c,tokens:result.data};
+}
+test('D6: explicit worker scopes, real official SDK reads, replies idempotently, ACKs and clears pending',async()=>fixture(async f=>{
+ let info,tokens,codeVerifier,authorizationUrl;
+ const provider={redirectUrl:callback,clientMetadata:{redirect_uris:[callback],client_name:'Worker SDK fixture',token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code'],scope:fullScope},
+  state:()=> 'fixture-state',clientInformation:()=>info,saveClientInformation:i=>info=i,tokens:()=>tokens,saveTokens:t=>tokens=t,saveCodeVerifier:v=>codeVerifier=v,codeVerifier:()=>codeVerifier,redirectToAuthorization:u=>authorizationUrl=u};
+ assert.equal(await auth(provider,{serverUrl:new URL(f.resource),scope:fullScope}),'REDIRECT');
+ const {code}=await consent(f,authorizationUrl);assert.equal(await auth(provider,{serverUrl:new URL(f.resource),authorizationCode:code}),'AUTHORIZED');assert.equal(tokens.scope,fullScope);
+ const client=new Client({name:'worker-fixture',version:'1.0.0'});
+ const transport=new StreamableHTTPClientTransport(new URL(f.resource),{authProvider:provider});
+ try{
+  await client.connect(transport);assert.equal(transport.protocolVersion,'2025-11-25');
+  const listed=await client.listTools();assert.deepEqual(listed.tools.map(t=>t.name),['inbox','read_messages','reply','ack']);
+  const call=async(name,args)=>{const r=await client.callTool({name,arguments:args});return {error:!!r.isError,data:JSON.parse(r.content[0].text)};};
+  const room=f.ar.id,replyArgs={room_id:room,reply_to_seq:1,text:'pong fixture',op_key:'fixture-pong-1'};
+  assert.equal((await call('inbox',{})).data.rooms[0].pending_for_me,1);
+  assert.equal((await call('read_messages',{room_id:f.br.id})).error,true);
+  assert.equal((await call('read_messages',{room_id:room,after:1})).data.code,'read_gap');
+  assert.equal((await call('ack',{room_id:room,seq:1})).data.code,'ack_unread');
+  assert.equal((await call('reply',replyArgs)).data.code,'reply_unread');
+  const read=await call('read_messages',{room_id:room,after:0,limit:10});
+  assert.equal(read.data.messages[0].text,'fixture A room');assert.equal(read.data.messages[0].addressed_to_me,true);assert.equal(read.data.last_read_seq,1);assert.equal(read.data.last_acked_seq,0);
+  assert.equal((await call('inbox',{})).data.rooms[0].pending_for_me,1);
+  assert.equal((await call('reply',{...replyArgs,room_id:f.br.id})).error,true);
+  await f.ok('/api/rooms/'+room+'/pause',{method:'POST',bearer:f.a.token,body:{paused:true}});
+  assert.equal((await call('reply',replyArgs)).data.code,'room_paused');
+  await f.ok('/api/rooms/'+room+'/pause',{method:'POST',bearer:f.a.token,body:{paused:false}});
+  const reply=await call('reply',replyArgs);assert.equal(reply.error,false);assert.equal(reply.data.message.reply_to_seq,1);assert.equal(reply.data.message.author.type,'agent');assert.equal(reply.data.message.author.id,f.ag.agent.id);
+  const dup=await call('reply',replyArgs);assert.equal(dup.data.deduplicated,true);assert.equal(dup.data.message.id,reply.data.message.id);
+  assert.equal((await call('ack',{room_id:room,seq:99})).data.code,'ack_ahead');
+  const ack=await call('ack',{room_id:room,seq:1});assert.equal(ack.data.last_acked_seq,1);
+  assert.equal((await call('ack',{room_id:room,seq:0})).data.last_acked_seq,1);
+  assert.equal((await call('inbox',{})).data.rooms[0].pending_for_me,0);
+  const ownerMessages=await f.ok('/api/rooms/'+room+'/messages',{bearer:f.a.token});
+  assert.equal(ownerMessages.messages.length,2);assert.equal(ownerMessages.messages[1].id,reply.data.message.id);
+  const audit=f.app.db.prepare('SELECT event,tool,status,room_id,seq,message_id FROM mcp_audit').all();
+  assert(audit.some(e=>e.event==='tool_call'&&e.tool==='reply'&&e.status===201&&e.room_id===room&&e.message_id===reply.data.message.id&&e.seq===2));
+  assert(audit.some(e=>e.tool==='read_messages'&&e.room_id===room&&e.seq===1));
+  assert(audit.some(e=>e.tool==='ack'&&e.room_id===room&&e.seq===1));
+  assert(!JSON.stringify(audit).includes('pong fixture'));assert(!JSON.stringify(audit).includes(tokens.access_token));
+ }finally{await client.close();}
+},{workerEnabled:true}));
+
+test('D6: old D5 grants do not expand after worker opt-in and worker grant disabled on rollback',async()=>fixture(async f=>{
+ const c=await register(f),v=verifier(),{code}=await consent(f,authorizeUrl(f,c,v)),old=(await exchange(f,c,v,code)).data;
+ // Restore the actual D5-era table shape before upgrading.
+ f.app.db.exec("ALTER TABLE mcp_clients DROP COLUMN scope; ALTER TABLE mcp_requests DROP COLUMN scope; ALTER TABLE mcp_codes DROP COLUMN failed_attempts; DROP TABLE mcp_ids; DROP TABLE mcp_audit");
+ await f.restart({mcpWorkerEnabled:true});
+ const names=(await rpc(f,old.access_token,'tools/list')).data.result.tools.map(x=>x.name);assert.deepEqual(names,['inbox']);
+ assert.equal((await rpc(f,old.access_token,'tools/call',{name:'read_messages',arguments:{room_id:f.ar.id}})).data.error.code,-32602);
+ assert.equal((await f.request(authorizeUrl(f,c,verifier(),{scope:fullScope}))).status,400);
+ assert.equal((await refresh(f,c,old.refresh_token,{scope:fullScope})).status,400);
+ const newer=await fullGrant(f);
+ const subset=await fullGrant(f,'messages:read messages:body');
+ assert.deepEqual((await rpc(f,subset.tokens.access_token,'tools/list')).data.result.tools.map(x=>x.name),['inbox','read_messages']);
+ assert.equal((await rpc(f,subset.tokens.access_token,'tools/call',{name:'ack',arguments:{room_id:f.ar.id,seq:0}})).data.error.code,-32602);
+ await f.restart({mcpWorkerEnabled:false});
+ assert.equal((await rpc(f,newer.tokens.access_token,'tools/list')).status,401);
+ assert.equal((await rpc(f,old.access_token,'tools/list')).status,200);
+},{persistent:true}));
+
+test('D6: bound failed PKCE attempts, grant absolute lifetime, issuer and client allowlist',async()=>fixture(async f=>{
+ const c=await register(f),v=verifier(),{code}=await consent(f,authorizeUrl(f,c,v));
+ for(let i=0;i<5;i++)assert.equal((await exchange(f,c,v,code,{code_verifier:verifier()})).status,400);
+ assert.equal((await exchange(f,c,v,code)).status,400);
+ const w=verifier(),page=await f.ok(authorizeUrl(f,c,w)),id=page.match(/const id="(mcq_[A-Za-z0-9_-]+)"/)[1];
+ const approved=await f.ok('/oauth/consent',{method:'POST',bearer:f.a.token,body:{request_id:id,agent_id:f.ag.agent.id}});
+ assert.equal(new URL(approved.redirect).searchParams.get('iss'),f.origin);
+ const t=(await exchange(f,c,w,new URL(approved.redirect).searchParams.get('code'))).data;
+ f.app.db.prepare('UPDATE mcp_grants SET created_ms=? WHERE revoked_ms IS NULL').run(Date.now()-90*86400e3);
+ assert.equal((await rpc(f,t.access_token,'tools/list')).status,401);assert.equal((await refresh(f,c,t.refresh_token)).status,400);
+ assert.equal((await f.request('/oauth/register',{method:'POST',body:{redirect_uris:['https://unknown.example.test/cb']}})).status,400);
+ assert.equal((await f.ok('/.well-known/oauth-authorization-server')).authorization_response_iss_parameter_supported,true);
+},{redirectUris:[callback]}));
+
+test('D6: prune stale unused registrations while retaining active family replay hashes',async()=>fixture(async f=>{
+ const stale=await register(f),c=await register(f),v=verifier(),{code}=await consent(f,authorizeUrl(f,c,v)),t=(await exchange(f,c,v,code)).data;
+ const r=await refresh(f,c,t.refresh_token);assert.equal(r.status,200);
+ f.app.db.prepare('UPDATE mcp_clients SET created_ms=? WHERE client_id=?').run(Date.now()-8*86400e3,stale.client_id);
+ f.app.db.prepare('UPDATE mcp_refresh SET expiry_ms=0 WHERE used_ms IS NOT NULL').run();
+ await f.restart();
+ await f.ok('/.well-known/oauth-authorization-server');
+ assert.equal(f.app.db.prepare('SELECT COUNT(*) AS n FROM mcp_clients WHERE client_id=?').get(stale.client_id).n,0);
+ // Even if the used token's own expiry elapsed, its replay still revokes the live family.
+ assert.equal((await refresh(f,c,t.refresh_token)).status,400);
+ assert.equal((await rpc(f,r.data.access_token,'tools/list')).status,401);
+},{persistent:true}));
+
+test('D6: large page does not advance through an unreturned message',async()=>fixture(async f=>{
+ const {tokens}=await fullGrant(f),room=f.ar.id;
+ await f.ok('/api/rooms/'+room+'/messages',{method:'POST',bearer:f.a.token,body:{text:'x'.repeat(300000),op_key:'oversize'}});
+ const read=mcpResult(await rpc(f,tokens.access_token,'tools/call',{name:'read_messages',arguments:{room_id:room}}));
+ assert.equal(read.data.messages.length,1);assert.equal(read.data.last_read_seq,1);
+ const next=mcpResult(await rpc(f,tokens.access_token,'tools/call',{name:'read_messages',arguments:{room_id:room,after:1}}));
+ assert.equal(next.error,true);assert.equal(next.data.code,'message_too_large');
+ const ack=mcpResult(await rpc(f,tokens.access_token,'tools/call',{name:'ack',arguments:{room_id:room,seq:2}}));assert.equal(ack.data.code,'ack_unread');
+},{workerEnabled:true}));
+
+test('D6: token endpoint limits attempts across one registered client before IP quota',async()=>fixture(async f=>{
+ const c=await register(f),other=await register(f),v=verifier();
+ for(let i=0;i<30;i++)assert.equal((await exchange(f,c,v,'invalid-code')).status,400);
+ const throttled=await exchange(f,c,v,'invalid-code');assert.equal(throttled.status,429);assert.equal(throttled.headers.get('retry-after'),'60');
+ assert.equal((await exchange(f,other,v,'invalid-code')).status,400);
+}));

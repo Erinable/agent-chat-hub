@@ -1,6 +1,9 @@
 # D5 connector-only acceptance gate
 
-**Status:** local synthetic connector prototype, not an exposed service.
+**D5 historical baseline:** local synthetic connector prototype, not an exposed service.
+The current opt-in worker scope, callback allowlist, and authorization hardening
+are described in [D6 scoped worker gate](mcp-worker.md); that document supersedes
+D5-specific configuration and security limits.
 MCP is disabled by default. No provider account, public deployment, live
 message read, or native model wake was attempted in this gate.
 

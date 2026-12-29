@@ -20,11 +20,13 @@ with socket.socket() as sock:
     port = sock.getsockname()[1]
 origin = f"http://127.0.0.1:{port}"
 resource = origin + "/mcp"
+worker = os.environ.get('D6_BROWSER_WORKER') == '1'
+scope = 'messages:read messages:body messages:send messages:ack' if worker else 'messages:read'
 server = subprocess.Popen(
     ["node", "-e",
      "require('./src/server').createApp({dbPath:':memory:',workerIntervalMs:0,"
-     "mcpOrigin:process.argv[1],mcpAllowHttpLoopback:true}).listen(+process.argv[2]).then(()=>console.log('ready'))",
-     origin, str(port)], cwd=ROOT, stdout=subprocess.PIPE, text=True
+     "mcpOrigin:process.argv[1],mcpAllowHttpLoopback:true,mcpWorkerEnabled:process.argv[3]==='true'}).listen(+process.argv[2]).then(()=>console.log('ready'))",
+     origin, str(port), 'true' if worker else 'false'], cwd=ROOT, stdout=subprocess.PIPE, text=True
 )
 
 def api(path, data=None, token=None, form=False):
@@ -45,12 +47,12 @@ try:
     owner = api("/api/auth/register", {"email": email, "password": password, "name": "Fixture owner"})
     agent = api("/api/agents", {"name": "Fixture agent"}, owner["token"])["agent"]
     callback = "https://client.example.test/callback"
-    client = api("/oauth/register", {"client_name": "Synthetic connector", "redirect_uris": [callback], "token_endpoint_auth_method": "none"})
+    client = api("/oauth/register", {"client_name": "Synthetic connector", "redirect_uris": [callback], "token_endpoint_auth_method": "none", "scope": scope})
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     query = urlencode({"client_id": client["client_id"], "redirect_uri": callback, "response_type": "code",
                        "resource": resource, "state": "browser-state", "code_challenge": challenge,
-                       "code_challenge_method": "S256", "scope": "messages:read"})
+                       "code_challenge_method": "S256", "scope": scope})
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH", "/usr/bin/chromium"), args=["--no-sandbox"])
         page = browser.new_page()
@@ -59,6 +61,7 @@ try:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(origin + "/oauth/authorize?" + query)
         assert api("/api/mcp/grants", token=owner["token"])["grants"] == []
+        assert scope in page.locator("body").inner_text()
         page.locator("#email").fill(email)
         page.locator("#password").fill(password)
         page.locator("#signin").click()
@@ -72,7 +75,7 @@ try:
         t = api("/oauth/token", {"client_id": client["client_id"], "grant_type": "authorization_code",
                                 "resource": resource, "redirect_uri": callback,
                                 "code": values["code"][0], "code_verifier": verifier}, form=True)
-        assert t["scope"] == "messages:read"
+        assert t["scope"] == scope
         page.goto(origin + "/oauth/authorize?" + query)
         page.locator("#deny").click()
         page.wait_for_url(callback + "**")
