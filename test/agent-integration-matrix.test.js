@@ -18,3 +18,36 @@ test('integration ledger has unique provider modes and independent evidence fiel
  assert(rows.some(r=>r.id==='qwen-code'));
  assert(rows.some(r=>r.id==='copilot-cowork')&&rows.some(r=>r.id==='github-copilot'));
 });
+
+test('local evidence references concrete tracked source/test/docs, never a real vendor receipt',()=>{
+ const fs=require('node:fs'),path=require('node:path'),root=path.join(__dirname,'..');
+ const evidence=data.capability_evidence,rows=data.rows;
+ assert.match(data.evidence_main,/^[a-f0-9]{40}$/);
+ for(const [id,c] of Object.entries(evidence)){
+  assert(['generic-protocol','vendor-shape-fixture','template-fixture','configuration-fragment'].includes(c.level),id);
+  assert(c.prs.length&&c.prs.every(n=>Number.isSafeInteger(n)&&n>0),id);
+  assert(c.boundary&&c.implementation.length&&c.tests.length&&c.docs.length,id);
+  for(const file of [...c.implementation,...c.tests,...c.docs])assert(fs.statSync(path.join(root,file)).isFile(),file);
+ }
+ for(const r of rows){
+  assert.equal(r.real_test,'not-run',r.id);
+  if(r.capability_evidence_refs){
+   assert(r.evidence_boundary,r.id);assert(r.capability_evidence_refs.length,r.id);
+   for(const ref of r.capability_evidence_refs)assert(Object.hasOwn(evidence,ref),ref);
+   if(r.local_test==='synthetic-provider-shape')assert(r.capability_evidence_refs.some(ref=>evidence[ref].level==='vendor-shape-fixture'),r.id);
+   if(r.local_test==='configuration-fragment-only')assert(r.capability_evidence_refs.some(ref=>evidence[ref].level==='configuration-fragment'),r.id);
+  }else assert.equal(r.implementation,r.kind==='bridge'?'optional-separate-scope':'not-provider-verified',r.id);
+ }
+ assert.deepEqual(data.local_evidence_counts,{
+  named_modes_with_some_local_artifact:rows.filter(r=>r.kind==='agent'&&r.capability_evidence_refs).length,
+  named_provider_shape_fixture_modes:rows.filter(r=>r.kind==='agent'&&r.local_test==='synthetic-provider-shape').length,
+  named_real_accepted_modes:rows.filter(r=>r.kind==='agent'&&r.real_test!=='not-run').length,
+  generic_local_clients:rows.filter(r=>r.kind==='generic'&&r.capability_evidence_refs).length,
+  optional_bridges_implemented:rows.filter(r=>r.kind==='bridge'&&r.capability_evidence_refs).length,
+ });
+ assert.equal(rows.find(r=>r.id==='github-copilot').implementation,'not-provider-verified');
+ assert(data.related_config_artifacts.some(a=>a.profile==='copilot-cli'&&a.related_row==='github-copilot'&&a.evidence_ref==='stdio-config'));
+ assert.equal(rows.find(r=>r.id==='claude').local_test,'configuration-fragment-only');
+ assert.equal(rows.find(r=>r.id==='antigravity-cloud').implementation,'not-provider-verified');
+ assert.equal(rows.find(r=>r.id==='mcp-client').kind,'generic');
+});

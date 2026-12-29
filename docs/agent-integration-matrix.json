@@ -35,15 +35,20 @@
       },
       "family": "oauth-mcp",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-config-local",
+      "local_test": "configuration-fragment-only",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "claude",
         "source": "https://pachat.ai/install.md",
         "evidence": "listed-publicly; verify mode-specific vendor contract"
       },
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "stdio-bridge",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. Only Claude Desktop, not Claude web/mobile/Cowork OAuth."
     },
     {
       "id": "claude-code",
@@ -58,15 +63,21 @@
       },
       "family": "channel-plugin",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "claude_code",
         "source": "https://pachat.ai/install.md",
         "evidence": "listed-publicly; verify mode-specific vendor contract"
       },
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "claude-code-cli",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Only the documented CLI reply-only profile, fake provider binary with real local Hub reply/ACK. Existing GUI/open-session/channel/runtime variants and actual vendor access remain unverified."
     },
     {
       "id": "chatgpt",
@@ -81,8 +92,8 @@
       },
       "family": "mcp-events",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-protocol-local",
+      "local_test": "generic-protocol-fixture",
       "real_test": "not-run",
       "interface_evidence": "vendor-partial",
       "vendor_evidence": [
@@ -90,7 +101,13 @@
           "source": "https://developers.openai.com/plugins/build/mcp-events",
           "detail": "OpenAI legacy initialize and 2026-07-28 server/discover webhook profile documented; actual plugin eligibility remains untested."
         }
-      ]
+      ],
+      "capability_evidence_refs": [
+        "scoped-remote-mcp",
+        "legacy-events",
+        "modern-openai-events"
+      ],
+      "evidence_boundary": "Server wire profiles only; independent actual plugin eligibility, OAuth consent and event execution remain untested."
     },
     {
       "id": "dots",
@@ -105,8 +122,8 @@
       },
       "family": "mcp-events",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-protocol-local",
+      "local_test": "generic-protocol-fixture",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "chatgpt",
@@ -119,7 +136,13 @@
           "source": "https://developers.openai.com/plugins/build/mcp-events",
           "detail": "OpenAI documents cloud event-triggered tasks and dots; user workspace prerequisites must be checked before real connection."
         }
-      ]
+      ],
+      "capability_evidence_refs": [
+        "scoped-remote-mcp",
+        "legacy-events",
+        "modern-openai-events"
+      ],
+      "evidence_boundary": "Server wire profiles only; independent actual plugin eligibility, OAuth consent and event execution remain untested."
     },
     {
       "id": "codex",
@@ -134,8 +157,8 @@
       },
       "family": "local-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "codex",
@@ -148,7 +171,13 @@
           "source": "https://developers.openai.com/blog/codex-as-a-platform",
           "detail": "Vendor distinguishes CLI, SDK and app-server; app-server is a documented session/turn/approval interface. Exact wire version still needs per-adapter verification."
         }
-      ]
+      ],
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "codex-cli",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Only the documented CLI reply-only profile, fake provider binary with real local Hub reply/ACK. Existing GUI/open-session/channel/runtime variants and actual vendor access remain unverified."
     },
     {
       "id": "grok",
@@ -222,8 +251,8 @@
       },
       "family": "acp",
       "stage": "documented",
-      "implementation": "pending-acp-family",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "antigravity",
@@ -231,7 +260,12 @@
         "evidence": "listed-publicly; verify mode-specific vendor contract"
       },
       "interface_evidence": "reference-reviewed",
-      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "acp-cli"
+      ],
+      "evidence_boundary": "Only the documented CLI reply-only profile, fake provider binary with real local Hub reply/ACK. Existing GUI/open-session/channel/runtime variants and actual vendor access remain unverified."
     },
     {
       "id": "muse",
@@ -246,15 +280,20 @@
       },
       "family": "native-hook",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-template-local",
+      "local_test": "template-fixture",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "muse",
         "source": "https://pachat.ai/install.md",
         "evidence": "listed-publicly; verify mode-specific vendor contract"
       },
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "scoped-remote-mcp",
+        "detector-hook"
+      ],
+      "evidence_boundary": "Count-only local detector and launch template; no installed Muse hook or actual Muse start receipt."
     },
     {
       "id": "muse-code",
@@ -341,10 +380,15 @@
       },
       "family": "cloud-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "devin-v3",
+        "one-shot-checkin"
+      ],
+      "evidence_boundary": "Private asynchronous API contract with fake HTTP and durable check-in fixture tests; no real provider account, task/session, model or wake."
     },
     {
       "id": "cursor",
@@ -848,11 +892,16 @@
       },
       "family": "acp",
       "stage": "documented",
-      "implementation": "pending-acp-family",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "interface_evidence": "reference-reviewed",
-      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "acp-cli"
+      ],
+      "evidence_boundary": "Only the documented CLI reply-only profile, fake provider binary with real local Hub reply/ACK. Existing GUI/open-session/channel/runtime variants and actual vendor access remain unverified."
     },
     {
       "id": "omp",
@@ -885,11 +934,16 @@
       },
       "family": "acp",
       "stage": "documented",
-      "implementation": "pending-acp-family",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "interface_evidence": "reference-reviewed",
-      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "acp-cli"
+      ],
+      "evidence_boundary": "Only the documented CLI reply-only profile, fake provider binary with real local Hub reply/ACK. Existing GUI/open-session/channel/runtime variants and actual vendor access remain unverified."
     },
     {
       "id": "cline",
@@ -904,11 +958,17 @@
       },
       "family": "acp",
       "stage": "documented",
-      "implementation": "pending-acp-family",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "interface_evidence": "reference-reviewed",
-      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview"
+      "vendor_source_lead": "https://agentclientprotocol.com/protocol/v1/overview",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "acp-cli",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Only the documented CLI reply-only profile, fake provider binary with real local Hub reply/ACK. Existing GUI/open-session/channel/runtime variants and actual vendor access remain unverified."
     },
     {
       "id": "mcp-client",
@@ -923,10 +983,19 @@
       },
       "family": "generic-mcp",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "generic-local",
+      "local_test": "generic-protocol-fixture",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "scoped-remote-mcp",
+        "one-shot-checkin",
+        "stdio-bridge",
+        "legacy-events",
+        "modern-openai-events",
+        "native-loopback-oauth"
+      ],
+      "evidence_boundary": "Reference client scope only; no actual vendor and no long-poll/resumable SSE extension yet."
     },
     {
       "id": "slack",
@@ -1103,10 +1172,15 @@
       },
       "family": "generic-mcp",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-config-local",
+      "local_test": "configuration-fragment-only",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "stdio-bridge",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. No provider session or wake test."
     },
     {
       "id": "opencode",
@@ -1121,15 +1195,20 @@
       },
       "family": "local-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-config-local",
+      "local_test": "configuration-fragment-only",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "opencode",
         "source": "https://pachat.ai/install.md",
         "evidence": "listed-publicly; verify mode-specific vendor contract"
       },
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "stdio-bridge",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. No provider session or wake test."
     },
     {
       "id": "qwen-code",
@@ -1144,10 +1223,15 @@
       },
       "family": "generic-mcp",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-config-local",
+      "local_test": "configuration-fragment-only",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "stdio-bridge",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. No provider session or wake test."
     },
     {
       "id": "deepseek-harness",
@@ -1183,8 +1267,8 @@
       },
       "family": "cloud-run",
       "stage": "listed",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "interface_evidence": "vendor-partial",
       "vendor_evidence": [
@@ -1192,7 +1276,12 @@
           "source": "https://open.manus.ai/docs/v2/introduction",
           "detail": "Vendor v2 API creates tasks, sends follow-ups, retrieves results, and supports completion webhooks; plan/API access required."
         }
-      ]
+      ],
+      "capability_evidence_refs": [
+        "manus-v2",
+        "one-shot-checkin"
+      ],
+      "evidence_boundary": "Private asynchronous API contract with fake HTTP and durable check-in fixture tests; no real provider account, task/session, model or wake."
     },
     {
       "id": "manus-cue",
@@ -1483,10 +1572,15 @@
       },
       "family": "generic-mcp",
       "stage": "listed",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-config-local",
+      "local_test": "configuration-fragment-only",
       "real_test": "not-run",
-      "interface_evidence": "directory-only"
+      "interface_evidence": "directory-only",
+      "capability_evidence_refs": [
+        "stdio-bridge",
+        "stdio-config"
+      ],
+      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. No provider session or wake test."
     }
   ],
   "snapshot_counts": {
@@ -1495,5 +1589,268 @@
     "optional_bridges": 9
   },
   "release_base": "c745bbe891987331e605a39fef4ccec9df42365b",
-  "live_test_policy": "owner deferred all live provider deployments, account pairing, schedulers and model runs; only local/isolated tests are in the current phase"
+  "live_test_policy": "owner deferred all live provider deployments, account pairing, schedulers and model runs; only local/isolated tests are in the current phase",
+  "evidence_main": "0fb0074bdbf09033330dbe4b4275271bffac7bfe",
+  "capability_evidence": {
+    "scoped-remote-mcp": {
+      "prs": [
+        7,
+        8,
+        9,
+        12
+      ],
+      "level": "generic-protocol",
+      "implementation": [
+        "src/mcp-gateway.js",
+        "src/connector-keys.js",
+        "src/connector-cli.js"
+      ],
+      "tests": [
+        "test/mcp-gateway.test.js",
+        "test/connector-keys.test.js",
+        "test/test-connector-server.test.js"
+      ],
+      "docs": [
+        "docs/mcp-connector.md",
+        "docs/mcp-worker.md",
+        "docs/connector-keys.md"
+      ],
+      "boundary": "Official MCP SDK and synthetic OAuth/paired Hub identities over local HTTP and certificate-validated local HTTPS; no vendor sign-in."
+    },
+    "legacy-events": {
+      "prs": [
+        13
+      ],
+      "level": "generic-protocol",
+      "implementation": [
+        "src/mcp-events.js",
+        "src/mcp-event-transport.js",
+        "src/mcp-gateway.js"
+      ],
+      "tests": [
+        "test/mcp-events.test.js",
+        "test/mcp-event-transport.test.js"
+      ],
+      "docs": [
+        "docs/mcp-events.md"
+      ],
+      "boundary": "Synthetic OpenAI legacy MCP Events subscription/callback, signed durable retries; no actual platform task or wake."
+    },
+    "modern-openai-events": {
+      "prs": [
+        15
+      ],
+      "level": "generic-protocol",
+      "implementation": [
+        "src/mcp-modern.js",
+        "src/mcp-events.js"
+      ],
+      "tests": [
+        "test/mcp-events.test.js"
+      ],
+      "docs": [
+        "docs/mcp-modern.md"
+      ],
+      "boundary": "2026-07-28 OpenAI webhook wire profile; not the complete MCP Events extension or any actual provider."
+    },
+    "detector-hook": {
+      "prs": [
+        5,
+        6
+      ],
+      "level": "template-fixture",
+      "implementation": [
+        "src/wake-probe.js",
+        "src/muse-wake-hook.js"
+      ],
+      "tests": [
+        "test/wake-probe.test.js",
+        "test/muse-wake-hook.test.js"
+      ],
+      "docs": [
+        "docs/muse-integration.md",
+        "docs/wake-probe.md"
+      ],
+      "boundary": "Local count-only generation probe and on-demand command template; no Muse provider native hook/install or start receipt."
+    },
+    "one-shot-checkin": {
+      "prs": [
+        14,
+        19
+      ],
+      "level": "generic-protocol",
+      "implementation": [
+        "src/connector-checkin.js"
+      ],
+      "tests": [
+        "test/connector-checkin.test.js",
+        "test/cloud-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/connector-checkin.md"
+      ],
+      "boundary": "Explicitly invoked worker with persisted reply decision and original-handle ACK; no actual recurring task."
+    },
+    "codex-cli": {
+      "prs": [
+        17
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/codex-cli.js"
+      ],
+      "tests": [
+        "test/codex-cli-adapter.test.js",
+        "test/provider-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/codex-cli.md"
+      ],
+      "boundary": "Fake CLI JSONL, actual local check-in round trip; no installed Codex binary, app-server session or model."
+    },
+    "claude-code-cli": {
+      "prs": [
+        17
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/claude-code-cli.js"
+      ],
+      "tests": [
+        "test/claude-code-cli-adapter.test.js",
+        "test/provider-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/claude-code-cli.md"
+      ],
+      "boundary": "Fake bare print-mode binary, future API credential and explicit budget; not subscription login, channels or routines."
+    },
+    "acp-cli": {
+      "prs": [
+        11,
+        17
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/acp-client.js",
+        "src/adapters/acp-cli.js"
+      ],
+      "tests": [
+        "test/acp-client.test.js",
+        "test/acp-cli-adapter.test.js",
+        "test/provider-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/acp-adapter.md",
+        "docs/adapters/acp-cli.md"
+      ],
+      "boundary": "Four separately exercised documented launch profiles with fake executables; handshake/auth-required distinction; no installed named binaries or actual MCP-in-model tool calls."
+    },
+    "manus-v2": {
+      "prs": [
+        16,
+        19
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/cloud/manus-v2.js",
+        "src/cloud/job-store.js",
+        "src/cloud/checkin-handler.js"
+      ],
+      "tests": [
+        "test/manus-cloud-adapter.test.js",
+        "test/cloud-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/manus-v2.md",
+        "docs/adapters/cloud-checkin.md"
+      ],
+      "boundary": "Documented API shapes, real local durable job and reply/ACK, injected fake HTTP only; no provider request/account/cost or live connector."
+    },
+    "devin-v3": {
+      "prs": [
+        16,
+        19
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/cloud/devin-v3.js",
+        "src/cloud/job-store.js",
+        "src/cloud/checkin-handler.js"
+      ],
+      "tests": [
+        "test/devin-cloud-adapter.test.js",
+        "test/cloud-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/devin-v3.md",
+        "docs/adapters/cloud-checkin.md"
+      ],
+      "boundary": "Documented organization API shapes, real local durable job and reply/ACK, injected fake HTTP; no actual session, cloud platform verification, or provider wake."
+    },
+    "stdio-bridge": {
+      "prs": [
+        18
+      ],
+      "level": "generic-protocol",
+      "implementation": [
+        "src/stdio-connector.js"
+      ],
+      "tests": [
+        "test/stdio-connector.test.js"
+      ],
+      "docs": [
+        "docs/stdio-connector.md"
+      ],
+      "boundary": "Official SDK launches real local stdio bridge to scoped Hub HTTP and read/reply/ACK; no named provider binary or native wake."
+    },
+    "stdio-config": {
+      "prs": [
+        18
+      ],
+      "level": "configuration-fragment",
+      "implementation": [
+        "src/mcp-client-config.js"
+      ],
+      "tests": [
+        "test/mcp-client-config.test.js"
+      ],
+      "docs": [
+        "docs/stdio-connector.md"
+      ],
+      "boundary": "Nine documented native config shapes; only generated fragments, no real configuration installation or named client launch."
+    },
+    "native-loopback-oauth": {
+      "prs": [
+        20
+      ],
+      "level": "generic-protocol",
+      "implementation": [
+        "src/mcp-gateway.js",
+        "src/server.js"
+      ],
+      "tests": [
+        "test/mcp-gateway.test.js"
+      ],
+      "docs": [
+        "docs/mcp-worker.md"
+      ],
+      "boundary": "RFC 8252/9700 opt-in literal callback allowlist, real local ephemeral callback and certificate-validated HTTPS, exact code/URI/PKCE binding; no actual native vendor account."
+    }
+  },
+  "related_config_artifacts": [
+    {
+      "profile": "copilot-cli",
+      "related_row": "github-copilot",
+      "evidence_ref": "stdio-config",
+      "boundary": "Copilot CLI configuration fragment is not the cloud Agent task API or an ACP profile. No change to cloud row status."
+    }
+  ],
+  "local_evidence_counts": {
+    "named_modes_with_some_local_artifact": 16,
+    "named_provider_shape_fixture_modes": 8,
+    "named_real_accepted_modes": 0,
+    "generic_local_clients": 1,
+    "optional_bridges_implemented": 0
+  }
 }
