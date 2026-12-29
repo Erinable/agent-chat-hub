@@ -1,0 +1,149 @@
+'use strict';
+/**
+ * Original fake ACP agent used only by test/acp-client.test.js.
+ * Speaks newline-delimited JSON-RPC 2.0 on stdio per ACP v1 shapes.
+ * Behaviour is driven by markers in the prompt text so one fixture can
+ * cover the adapter's paths without any real model or platform binary:
+ *   [permission]  ask session/request_permission, then report the outcome
+ *   [hang]        never finish until session/cancel, then stopReason cancelled
+ *   [ignore-cancel] never finish and ignore session/cancel
+ *   [crash]       exit(3) mid-turn
+ *   [foreign]     emit an update for a different sessionId first
+ * Env: FAKE_ACP_PROTOCOL_VERSION overrides the initialize response version.
+ */
+const readline = require('node:readline');
+
+const rl = readline.createInterface({ input: process.stdin });
+let sessionSeq = 0;
+let nextAgentId = 1000;
+const pendingPermissions = new Map();
+let hangingPromptId = null;
+
+function send(obj) {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+}
+function update(sessionId, upd) {
+  send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: upd } });
+}
+function chunk(sessionId, text, messageId) {
+  update(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text },
+    ...(messageId ? { messageId } : {}),
+  });
+}
+
+rl.on('line', (line) => {
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+
+  // Responses to agent-initiated requests (permission).
+  if (msg.id !== undefined && msg.method === undefined
+    && pendingPermissions.has(msg.id)) {
+    const done = pendingPermissions.get(msg.id);
+    pendingPermissions.delete(msg.id);
+    done(msg.result !== undefined ? msg.result : msg.error);
+    return;
+  }
+
+  if (msg.method === 'initialize') {
+    const version = process.env.FAKE_ACP_PROTOCOL_VERSION
+      ? Number(process.env.FAKE_ACP_PROTOCOL_VERSION)
+      : msg.params.protocolVersion;
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        protocolVersion: version,
+        agentCapabilities: { loadSession: false },
+        agentInfo: { name: 'fake-acp-agent', version: '0.0.0' },
+        authMethods: [],
+      },
+    });
+    return;
+  }
+
+  if (msg.method === 'session/new') {
+    sessionSeq += 1;
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { sessionId: `fake-session-${sessionSeq}` },
+    });
+    return;
+  }
+
+  if (msg.method === 'session/cancel') {
+    if (hangingPromptId !== null && !process.env.FAKE_ACP_IGNORE_CANCEL) {
+      const id = hangingPromptId;
+      hangingPromptId = null;
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
+    }
+    return;
+  }
+
+  if (msg.method === 'session/prompt') {
+    const { sessionId, prompt } = msg.params;
+    const text = (prompt || [])
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text)
+      .join('');
+
+    if (text.includes('[crash]')) {
+      chunk(sessionId, 'about to crash', 'm-crash');
+      process.stderr.write('fake agent crashing on purpose\n');
+      process.exit(3);
+    }
+    if (text.includes('[hang]') || text.includes('[ignore-cancel]')) {
+      if (text.includes('[ignore-cancel]')) process.env.FAKE_ACP_IGNORE_CANCEL = '1';
+      hangingPromptId = msg.id;
+      chunk(sessionId, 'working…', 'm-hang');
+      return;
+    }
+    if (text.includes('[foreign]')) {
+      chunk('some-other-session', 'not yours', 'm-foreign');
+    }
+    if (text.includes('[permission]')) {
+      const permId = nextAgentId++;
+      pendingPermissions.set(permId, (result) => {
+        const outcome = result && result.outcome;
+        chunk(sessionId, `permission:${outcome ? outcome.outcome : 'none'}`
+          + `${outcome && outcome.optionId ? `:${outcome.optionId}` : ''}`, 'm-perm');
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      });
+      send({
+        jsonrpc: '2.0',
+        id: permId,
+        method: 'session/request_permission',
+        params: {
+          sessionId,
+          toolCall: { toolCallId: 'tc-1', title: 'Run a command', kind: 'execute', status: 'pending' },
+          options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Reject', kind: 'reject_once' },
+          ],
+        },
+      });
+      return;
+    }
+    if (text.includes('[fs]')) {
+      const fsId = nextAgentId++;
+      pendingPermissions.set(fsId, () => {});
+      // Reuse the response slot to observe the client's error reply.
+      pendingPermissions.set(fsId, (result) => {
+        chunk(sessionId, `fs-result:${JSON.stringify(result)}`, 'm-fs');
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      });
+      send({
+        jsonrpc: '2.0',
+        id: fsId,
+        method: 'fs/read_text_file',
+        params: { sessionId, path: '/etc/hostname' },
+      });
+      return;
+    }
+    chunk(sessionId, 'hello ', 'm-1');
+    chunk(sessionId, 'world', 'm-1');
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
