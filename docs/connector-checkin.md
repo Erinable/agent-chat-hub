@@ -91,3 +91,17 @@ contiguous read/ACK, lost ACK recovery, mismatched receipt, policy change,
 lease contention, key identity, bounded work, metadata-only denial, pause,
 private file mode and bounded handler failure. It does not invoke or test a
 real vendor model, cloud routine or a public external scheduler.
+
+## Asynchronous provider decisions
+
+A handler whose own durable remote job is not final can return
+`{"kind":"defer","reason":"provider_pending"}` (bounded category token).
+The worker leaves that original item and the rest of its room unacknowledged,
+while it can continue independent rooms. A tick reporting
+`status:"pending"` includes the number of deferred rooms; it does not
+automatically start another tick. A provider that needs a person or
+reconciliation returns `{"kind":"needs_review","reason":"..."}`.
+The run stops, returns exit 2 and leaves the item unacknowledged.
+Neither decision is stored as a final reply nor silently converted to a skip.
+Only the final result is journaled, sent twice safely if necessary, and ACKed.
+See [cloud check-in bridge](adapters/cloud-checkin.md) for the local contract.
