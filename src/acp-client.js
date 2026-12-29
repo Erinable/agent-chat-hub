@@ -37,6 +37,10 @@
  *   sessions, requests between turns, and late requests after cancel or
  *   turn end are answered `cancelled` without calling the policy, so an
  *   explicit allow can never leak outside the turn it was granted in.
+ *   The turn is closed synchronously when its prompt response/error
+ *   frame is handled (before the promise settles), so a permission
+ *   request arriving in the same stdout chunk after end_turn is
+ *   already outside the turn.
  * - Transport failures are contained: an asynchronous stdin error
  *   (e.g. EPIPE when the agent closes its stdin but keeps running)
  *   rejects pending requests and terminates the child instead of
@@ -209,6 +213,7 @@ class AcpClient {
     );
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
+      this.#closeTurn(entry);
       entry.reject(failure);
     }
     this.pending.clear();
@@ -231,6 +236,7 @@ class AcpClient {
     );
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
+      this.#closeTurn(entry);
       entry.reject(failure);
     }
     this.pending.clear();
@@ -239,7 +245,7 @@ class AcpClient {
 
   #onData(chunk) {
     this.buffer += chunk;
-    if (this.buffer.length > MAX_FRAME_BYTES
+    if (Buffer.byteLength(this.buffer, 'utf8') > MAX_FRAME_BYTES
       && this.buffer.indexOf('\n') < 0) {
       this.buffer = '';
       if (this.onProtocolError) {
@@ -250,7 +256,7 @@ class AcpClient {
     }
     let idx;
     while ((idx = this.buffer.indexOf('\n')) >= 0) {
-      if (idx > MAX_FRAME_BYTES) {
+      if (Buffer.byteLength(this.buffer.slice(0, idx), 'utf8') > MAX_FRAME_BYTES) {
         this.buffer = '';
         if (this.onProtocolError) {
           this.onProtocolError({ kind: 'frame-too-large', limit: MAX_FRAME_BYTES });
@@ -286,6 +292,12 @@ class AcpClient {
       }
       this.pending.delete(msg.id);
       clearTimeout(entry.timer);
+      // Close the logical turn synchronously at the wire boundary,
+      // before settling the promise: #onData may parse further
+      // frames from the same chunk before prompt()'s finally runs,
+      // and a same-session permission request after end_turn must
+      // already see the turn as ended (policy never consulted).
+      this.#closeTurn(entry);
       if (msg.error) {
         entry.reject(new AcpError(
           `ACP ${entry.method} failed: ${msg.error.message || 'error'}`,
@@ -301,6 +313,24 @@ class AcpClient {
         this.#onAgentRequest(msg);
       } else {
         this.#onNotification(msg);
+      }
+    }
+  }
+
+  /**
+   * Synchronously end the turn bound to a pending prompt entry and
+   * cancel its outstanding permission requests. Idempotent; safe to
+   * call again from prompt()'s finally path.
+   */
+  #closeTurn(entry) {
+    const turn = entry && entry.turn;
+    if (!turn) return;
+    turn.ended = true;
+    const session = this.sessions.get(entry.sessionId);
+    if (session && session.activeTurn === turn) session.activeTurn = null;
+    for (const pending of [...this.pendingPermissions.values()]) {
+      if (pending.sessionId === entry.sessionId) {
+        pending.respond({ outcome: { outcome: 'cancelled' } });
       }
     }
   }
@@ -397,7 +427,7 @@ class AcpClient {
     }
   }
 
-  #request(method, params, timeoutMs) {
+  #request(method, params, timeoutMs, turnInfo) {
     this.start();
     if (this.exitInfo) {
       return Promise.reject(new AcpExitError('ACP agent already exited', this.exitInfo));
@@ -405,7 +435,11 @@ class AcpClient {
     const id = this.nextId++;
     const limit = timeoutMs === undefined ? this.requestTimeoutMs : timeoutMs;
     return new Promise((resolve, reject) => {
-      const entry = { resolve, reject, method, timer: null };
+      const entry = {
+        resolve, reject, method, timer: null,
+        turn: turnInfo ? turnInfo.turn : null,
+        sessionId: turnInfo ? turnInfo.sessionId : null,
+      };
       if (limit > 0) {
         entry.timer = setTimeout(() => {
           this.pending.delete(id);
@@ -479,7 +513,7 @@ class AcpClient {
     session.activeTurn = turn;
     const limit = timeoutMs === undefined ? this.requestTimeoutMs : timeoutMs;
     try {
-      const result = await this.#promptWithTimeout(sessionId, blocks, limit);
+      const result = await this.#promptWithTimeout(sessionId, blocks, limit, turn);
       const text = turn.updates
         .filter((u) => u && u.sessionUpdate === 'agent_message_chunk'
           && u.content && u.content.type === 'text')
@@ -499,13 +533,14 @@ class AcpClient {
     }
   }
 
-  async #promptWithTimeout(sessionId, blocks, limit) {
+  async #promptWithTimeout(sessionId, blocks, limit, turn) {
     // No per-request timer here: timeout handling must cancel the turn
     // politely first instead of abandoning the request.
     const request = this.#request(
       'session/prompt',
       { sessionId, prompt: blocks },
       0,
+      { turn, sessionId },
     );
     if (!limit || limit <= 0) return request;
     let timer;

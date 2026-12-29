@@ -299,6 +299,71 @@ test('async policy resolving after turn end is answered cancelled, not allow', a
   }
 });
 
+
+test('same-chunk permission after end_turn never reaches the policy', async () => {
+  let policyCalls = 0;
+  const updates = [];
+  const acp = client({
+    onUpdate: (p) => updates.push(p.update),
+    // Synchronous explicit allow: the exact policy shape that leaked
+    // selected:allow when the turn only ended in prompt()'s finally.
+    onPermissionRequest: () => {
+      policyCalls += 1;
+      return { outcome: { outcome: 'selected', optionId: 'allow' } };
+    },
+  });
+  try {
+    const { sessionId } = await acp.newSession({ cwd: __dirname });
+    const turn = await acp.prompt(sessionId, '[same-chunk-permission]');
+    assert.equal(turn.stopReason, 'end_turn');
+    const deadline = Date.now() + 3000;
+    let late = null;
+    while (!late && Date.now() < deadline) {
+      late = updates.find((u) => u && u.content
+        && typeof u.content.text === 'string'
+        && u.content.text.startsWith('same-chunk-'));
+      if (!late) await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(late, 'fixture should report the same-chunk permission outcome');
+    assert.equal(late.content.text, 'same-chunk-permission:cancelled');
+    assert.equal(policyCalls, 0);
+  } finally {
+    await acp.close();
+  }
+});
+
+test('same-chunk permission after prompt error never reaches the policy', async () => {
+  let policyCalls = 0;
+  const updates = [];
+  const acp = client({
+    onUpdate: (p) => updates.push(p.update),
+    onPermissionRequest: () => {
+      policyCalls += 1;
+      return { outcome: { outcome: 'selected', optionId: 'allow' } };
+    },
+  });
+  try {
+    const { sessionId } = await acp.newSession({ cwd: __dirname });
+    await assert.rejects(
+      acp.prompt(sessionId, '[same-chunk-permission-error]'),
+      /session\/prompt failed: prompt failed/,
+    );
+    const deadline = Date.now() + 3000;
+    let late = null;
+    while (!late && Date.now() < deadline) {
+      late = updates.find((u) => u && u.content
+        && typeof u.content.text === 'string'
+        && u.content.text.startsWith('same-chunk-'));
+      if (!late) await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(late, 'fixture should report the same-chunk permission outcome');
+    assert.equal(late.content.text, 'same-chunk-permission:cancelled');
+    assert.equal(policyCalls, 0);
+  } finally {
+    await acp.close();
+  }
+});
+
 test('platform profiles record documented launch commands, unverified', () => {
   assert.deepEqual(PLATFORM_PROFILES.fx.args, ['acp']);
   assert.equal(PLATFORM_PROFILES.kiro.command, 'kiro-cli');

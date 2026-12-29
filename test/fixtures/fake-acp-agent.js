@@ -12,6 +12,10 @@
  *   [foreign-permission] ask permission for a foreign sessionId mid-turn
  *   [late-permission] ask permission, end the turn at once, then report
  *                     the permission outcome as a later update
+ *   [same-chunk-permission] one stdout write: prompt end_turn result
+ *                     frame + same-session permission request frame;
+ *                     report the permission outcome as a later update
+ *   [same-chunk-permission-error] same, but prompt frame is an error
  *   [hang-then-permission] hang; on session/cancel ask permission for
  *                     the same session, then finish cancelled
  * Env: FAKE_ACP_PROTOCOL_VERSION overrides the initialize response version.
@@ -42,6 +46,23 @@ function askPermission(sessionId, done) {
       ],
     },
   });
+}
+function permissionFrame(sessionId, done) {
+  const permId = nextAgentId++;
+  pendingPermissions.set(permId, done);
+  return `${JSON.stringify({
+    jsonrpc: '2.0',
+    id: permId,
+    method: 'session/request_permission',
+    params: {
+      sessionId,
+      toolCall: { toolCallId: 'tc-1', title: 'Run a command', kind: 'execute', status: 'pending' },
+      options: [
+        { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'deny', name: 'Reject', kind: 'reject_once' },
+      ],
+    },
+  })}\n`;
 }
 function outcomeText(result) {
   const outcome = result && result.outcome;
@@ -165,6 +186,28 @@ rl.on('line', (line) => {
       });
       // End the turn immediately, before the permission answer arrives.
       send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      return;
+    }
+    if (text.includes('[same-chunk-permission-error]')) {
+      const perm = permissionFrame(sessionId, (result) => {
+        chunk(sessionId, `same-chunk-${outcomeText(result)}`, 'm-perm-same-chunk');
+      });
+      // One write, two frames: prompt error, then permission request.
+      process.stdout.write(
+        `${JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'prompt failed' } })}\n${perm}`,
+      );
+      return;
+    }
+    if (text.includes('[same-chunk-permission]')) {
+      const perm = permissionFrame(sessionId, (result) => {
+        chunk(sessionId, `same-chunk-${outcomeText(result)}`, 'm-perm-same-chunk');
+      });
+      // One write, two frames: end_turn result, then permission request
+      // for the same session. The client must already treat the turn
+      // as ended when it parses the second frame.
+      process.stdout.write(
+        `${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } })}\n${perm}`,
+      );
       return;
     }
     if (text.includes('[permission]')) {
