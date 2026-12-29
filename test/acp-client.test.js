@@ -171,11 +171,18 @@ test('concurrent prompt on the same session is rejected', async () => {
 test('child closing stdin without exiting rejects controlled, parent survives', async () => {
   const acp = new AcpClient({
     command: process.execPath,
-    args: ['-e', "require('node:fs').closeSync(0); setTimeout(() => {}, 10000);"],
+    args: ['-e', "require('node:fs').closeSync(0); process.stderr.write('fixture-ready\\n'); setTimeout(() => {}, 10000);"],
     requestTimeoutMs: 5000,
   });
   acp.start();
-  await new Promise((r) => setTimeout(r, 100));
+  // Wait for the child to actually close fd 0 instead of guessing based
+  // on startup latency, which varies under parallel CI load.
+  await new Promise((resolve,reject)=>{
+    let seen='';
+    const timer=setTimeout(()=>{acp.child.stderr.off('data',onData);reject(Error('fixture did not become ready'));},5000);
+    function onData(chunk){seen+=chunk;if(seen.includes('fixture-ready')){clearTimeout(timer);acp.child.stderr.off('data',onData);resolve();}}
+    acp.child.stderr.on('data',onData);
+  });
   await assert.rejects(
     acp.initialize(),
     (err) => err instanceof AcpExitError && /transport failed \(stdin/.test(err.message),
