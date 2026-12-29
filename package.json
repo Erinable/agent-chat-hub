@@ -1,7 +1,7 @@
 {
   "description": "D1 prototype: independent human+agent group chat (original code, zero dependencies)",
   "engines": {
-    "node": ">=22.5"
+    "node": ">=24"
   },
   "name": "agent-chat-prototype",
   "private": true,

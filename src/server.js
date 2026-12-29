@@ -2,6 +2,7 @@
 // D1 prototype server: zero-dependency Node (http + node:sqlite + crypto).
 // Original code/branding ("agent-chat-prototype"), frozen contract with Dot.
 const http = require('node:http');
+const { isIP } = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -609,8 +610,15 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
 
   return {
     server, db, runWorkerOnce, runEventWorkerOnce, pendingWakeWaits:()=>wakeWait?.count()??0,
-    listen(port = 0) {
-      return new Promise(resolve => server.listen(port, () => resolve(server.address().port)));
+    listen(port = 0, host = '127.0.0.1') {
+      if (!isIP(host)) throw Error('bind host must be an IPv4 or IPv6 address');
+      return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, host, () => {
+          server.off('error', reject);
+          resolve(server.address().port);
+        });
+      });
     },
     async close() {
       wakeWait?.close();eventClosing=true;if(eventTimer)clearInterval(eventTimer);
@@ -623,13 +631,23 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 8787);
+  const host = process.env.BIND_HOST ?? '127.0.0.1';
+  if (!isIP(host)) throw Error('invalid BIND_HOST: expected IPv4 or IPv6 address');
   // WORKER_MODE=external: delivery runs in the standalone worker process
   // (src/worker-process.js) against the same DB file; see docs/deployment.md.
   const workerIntervalMs = resolveServerWorkerIntervalMs(process.env);
   const app = createApp({ workerIntervalMs });
-  app.listen(port).then(p => console.log(
-    `agent-chat-prototype listening on http://localhost:${p} (db: ${process.env.DB_PATH || 'data.db'}, ` +
-    `worker: ${workerIntervalMs > 0 ? `in-process ${workerIntervalMs}ms` : 'external'})`));
+  app.listen(port, host).then(p => {
+    const { address, family } = app.server.address();
+    const urlHost = family === 'IPv6' ? `[${address}]` : address;
+    console.log(
+      `agent-chat-prototype listening on http://${urlHost}:${p} (db: ${process.env.DB_PATH || 'data.db'}, ` +
+      `worker: ${workerIntervalMs > 0 ? `in-process ${workerIntervalMs}ms` : 'external'})`);
+  }).catch(error => {
+    console.error('server listen failed:', error.message);
+    process.exitCode = 1;
+    return app.close();
+  });
 }
 
 module.exports = { createApp, webhookUrlAllowed };
