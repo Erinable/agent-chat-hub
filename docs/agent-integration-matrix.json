@@ -2104,6 +2104,14 @@
       "source_commit": "62dcab2be4792f95fb0962d923c3cb81abe115ae",
       "source": "https://github.com/agent-of-empires/agent-of-empires/blob/62dcab2be4792f95fb0962d923c3cb81abe115ae/src/acp/acp_client/connection/prompt.rs#L686-L697",
       "boundary": "Watchdog may emit prompt_complete without ACP PromptResponse, and Stopped metadata cannot distinguish actual ACP end_turn from watchdog recovery. No terminal ACK adapter, no coverage credit. Revisit a pinned contract exposing exact terminal provider evidence."
+    },
+    {
+      "row": "goose",
+      "source_commit": "360f14ee4502bc815f57a632632dd516c983e816",
+      "source": "https://github.com/aaif-goose/goose/blob/360f14ee4502bc815f57a632632dd516c983e816/crates/oi-kit-agent/src/skills/operation.rs#L307-L309",
+      "boundary": "Offline exact-release CLI mock confirms schema terminal tool receipt in JSON and stream-json, but no-profile still advertises load_skill unconditionally. Strict singleton registry test fails. Retain existing config-only evidence, no named adapter credit.",
+      "screen": "docs/adapters/goose-v164-screen.md",
+      "manual_test": "test/manual/goose-v164-screen.py"
     }
   ]
 }

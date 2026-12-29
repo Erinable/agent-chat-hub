@@ -36,7 +36,9 @@ The nine stdio fragments include Codex, Claude Code and Cline already counted ab
 - **Maestro**: pinned [CLI source a5d8c5c](https://github.com/RunMaestro/Maestro/blob/a5d8c5c728955c6e428b84d0e071cda3de53110c/src/cli/services/agent-spawner.ts#L1205-L1216) permits a nonzero provider exit with streamed answer to be treated as success; the public send result does not prove exact terminal outcome. No safe ACK adapter from this contract. Revisit a pinned terminal-evidence interface.
 - **Agent of Empires**: pinned [v1.31.0 source 62dcab2](https://github.com/agent-of-empires/agent-of-empires/blob/62dcab2be4792f95fb0962d923c3cb81abe115ae/src/acp/acp_client/connection/prompt.rs#L686-L697) permits watchdog `prompt_complete` without actual ACP PromptResponse. `Stopped` does not distinguish actual end_turn from watchdog recovery. No terminal ACK adapter from this contract. Revisit a pinned interface with exact provider terminal evidence.
 
-Both rows remain unimplemented; these are source findings, not failed live tests or assertions about other releases.
+- **Goose**: exact v1.64.0 release binary [offline decision screen](adapters/goose-v164-screen.md) proved correlated schema-tool receipt in JSON and stream-JSON; identical ordinary text failed without a receipt. However the actual outbound registry was `final_output, load_skill` even with no profile/extensions. Pinned source unconditionally supplies the skill tool. The strict singleton inventory gate failed, so retain configuration-only status and no added named adapter credit.
+
+Maestro and Agent of Empires remain unimplemented; Goose retains only its existing configuration evidence. These are source and offline synthetic findings, not failed live provider tests or assertions about other releases.
 
 ## Candidate inventory, grouped by primary adapter family
 
