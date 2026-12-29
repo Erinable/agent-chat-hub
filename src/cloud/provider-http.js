@@ -26,6 +26,7 @@ function fixedApi({origin,headers,fetchImpl=fetch,allowNetwork=false}){
    const e=new CloudJobError(code);e.httpStatus=resp.status;throw e;
   }
   if(expectedStatus!==undefined&&resp.status!==expectedStatus){try{await resp.body?.cancel();}catch{}throw new CloudJobError('provider_invalid_response');}
+  if(expectedStatus===204){if(resp.body){try{await resp.body.cancel();}catch{}throw new CloudJobError('provider_invalid_response');}return null;}
   return responseJson(resp);
  };
 }
