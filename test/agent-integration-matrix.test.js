@@ -54,8 +54,14 @@ test('local evidence references concrete tracked source/test/docs, never a real 
  assert(codex.capability_evidence_refs.includes('codex-cli')&&codex.capability_evidence_refs.includes('codex-app-server'));
  assert(rows.find(r=>r.id==='mcp-client').capability_evidence_refs.includes('wake-wait'));
  assert.equal(evidence['wake-wait'].level,'generic-protocol');
- for(const [id,ref] of [['factory','factory-v0'],['cursor','cursor-v1'],['pi','pi-json']]){
+ for(const [id,ref] of [['factory','factory-v0'],['cursor','cursor-v1'],['pi','pi-json'],['paseo','paseo-sdk'],['opencode','opencode-v2'],['omp','omp-yield'],['tembo','tembo-v1'],['qwen-code','qwen-schema']]){
   const r=rows.find(r=>r.id===id);assert.equal(r.local_test,'synthetic-provider-shape');
   assert(r.capability_evidence_refs.includes(ref));assert.equal(r.real_test,'not-run');
+ }
+ for(const id of ['opencode','qwen-code'])assert(rows.find(r=>r.id===id).capability_evidence_refs.includes('stdio-config'));
+ assert.deepEqual(data.research_blockers.map(b=>b.row).sort(),['agent-of-empires','maestro']);
+ for(const b of data.research_blockers){
+  assert.match(b.source_commit,/^[a-f0-9]{40}$/);assert(b.source.includes(b.source_commit)&&b.boundary);
+  const r=rows.find(r=>r.id===b.row);assert.equal(r.implementation,'not-provider-verified');assert.equal(r.real_test,'not-run');assert(!r.capability_evidence_refs);
  }
 });
