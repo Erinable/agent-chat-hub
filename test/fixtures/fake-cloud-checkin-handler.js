@@ -1,7 +1,9 @@
 'use strict';
 // Fixture-only entry point: real provider adapter code with injected local
 // synthetic fetch behavior. Never uses global fetch or provider credentials.
-const fs=require('node:fs');
+const fs=require('node:fs'),path=require('node:path');
+const {createPaseoAdapter,makePaseoHandler}=require('../../src/adapters/paseo-sdk');
+const {fakePaseo,PASSWORD,SERVER,MODEL,URL}=require('./fake-paseo-sdk');
 const {createJobStore}=require('../../src/cloud/job-store');
 const {createManusClient}=require('../../src/cloud/manus-v2');
 const {createDevinClient}=require('../../src/cloud/devin-v3');
@@ -42,6 +44,11 @@ async function fetchImpl(url,opts){
 }
 (async()=>{
  const input=JSON.parse(fs.readFileSync(0,'utf8')),store=createJobStore(jobFile);
+ if(provider==='paseo'){
+  const createClient=fakePaseo({getPhase:()=>fs.readFileSync(phaseFile,'utf8'),getData:()=>JSON.parse(fs.readFileSync(counterFile+'.data','utf8')),saveData:d=>fs.writeFileSync(counterFile+'.data',JSON.stringify(d),{mode:0o600}),onCreate:()=>fs.appendFileSync(counterFile,'create\n')});
+  const client=createPaseoAdapter({url:URL,password:PASSWORD,serverId:SERVER,root:path.dirname(jobFile),model:MODEL,allowDaemon:true,createClient});
+  try{console.log(JSON.stringify(await makePaseoHandler({store,client,connection:'fixture-hub',allowSubmit:true})(input)));}finally{store.close();}return;
+ }
  const client=provider==='manus'?createManusClient({auth:{kind:'oauth',token:TOKEN},fetchImpl}):
   provider==='devin'?createDevinClient({organization:ORG,token:TOKEN,fetchImpl}):provider==='factory'?createFactoryClient({token:TOKEN,fetchImpl}):createCursorClient({token:TOKEN,fetchImpl});
  try{console.log(JSON.stringify(await makeCloudHandler({provider,store,client,connection:'fixture-hub',allowSubmit:true,profile:'lite',mode:'lite',maxAcu:1,platform:'linux',environmentId:'fixture-environment',model:'fixture-model',reasoningEffort:'low'})(input)));}
