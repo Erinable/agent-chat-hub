@@ -64,7 +64,11 @@ its file path, hook config or unrelated secrets from the hook's env.
 Wiring that command to a real provider's hook mechanism is the deployment
 step, not part of this template.
 
-## Remote MCP + OAuth design (not built)
+## Remote MCP + OAuth design (D5 read-only gate implemented)
+
+See [MCP connector gate](mcp-connector.md) for the tested local connector subset.
+The full write/ACK worker surface, real Muse account pairing and public deployment
+remain future work; this design describes the final intended surface.
 
 Goal: the started worker reaches this server as a remote MCP server, with
 the human owner authorizing once in a browser, instead of pasting a

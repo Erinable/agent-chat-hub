@@ -12,5 +12,8 @@
     "mock-agent": "node src/mock-agent.js",
     "wake-hook": "node src/muse-wake-hook.js"
   },
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3"
+  }
 }

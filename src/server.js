@@ -11,6 +11,7 @@ const { isAgentRecipient, frozenTargets } = require('./routing');
 const { resolveBudget, migrateBudget, checkBudget } = require('./budget');
 const { resolveServerWorkerIntervalMs } = require('./worker-process');
 const { migrateWakeProbe, bumpWake, pendingCount, rotateProbe, revokeProbe, readProbe } = require('./wake-probe');
+const { createMcpGateway } = require('./mcp-gateway');
 
 const now = () => new Date().toISOString(); // UTC ISO8601 everywhere
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -53,7 +54,8 @@ function webhookUrlAllowed(raw) {
 }
 
 function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data.db'),
-                     workerIntervalMs = 500, budget: budgetOptions = {} } = {}) {
+                     workerIntervalMs = 500, budget: budgetOptions = {},
+                     mcpOrigin = process.env.MCP_ORIGIN || '', mcpAllowHttpLoopback = false } = {}) {
   const budget = resolveBudget(budgetOptions);
   const db = openDb(dbPath);
   migrateBudget(db);
@@ -251,10 +253,48 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
 
   const indexHtml = () => fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 
+  function getInbox(p) {
+    const rooms = qa(
+      `SELECT r.* FROM rooms r JOIN members m ON m.room_id=r.id
+       WHERE m.member_type=? AND m.member_id=? ORDER BY r.id`, p.type, p.id);
+    const out = rooms.map(room => {
+      const cur = ensureCursor(room.id, p);
+      const unreadRows = qa(
+        `SELECT * FROM messages WHERE room_id=? AND seq>?
+         AND NOT (author_type=? AND author_id=?) ORDER BY seq`,
+        room.id, cur.last_read_seq, p.type, p.id);
+      const myKey = `${p.type}:${p.id}`;
+      let mentions = 0, replies = 0, fromOwner = 0;
+      for (const msg of unreadRows) {
+        if (JSON.parse(msg.mentions || '[]').includes(myKey)) mentions++;
+        if (msg.reply_to_seq !== null) {
+          const target = q('SELECT author_type,author_id FROM messages WHERE room_id=? AND seq=?',
+                           room.id, msg.reply_to_seq);
+          if (target && target.author_type === p.type && target.author_id === p.id) replies++;
+        }
+        if (msg.author_type === 'human' && msg.author_id === room.created_by && p.id !== room.created_by) fromOwner++;
+        else if (p.type === 'agent' && msg.author_type === 'human' && msg.author_id === p.owner_id) fromOwner++;
+      }
+      const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
+      const pendingForMe = p.type === 'agent' ? (room.paused_at ? 0 : qa(
+        'SELECT * FROM messages WHERE room_id=? AND seq>? ORDER BY seq',
+        room.id, cur.last_acked_seq).filter(row => addressedToAgent(row,p)).length) : undefined;
+      return { room_id: room.id, name: room.name, unread: unreadRows.length, paused_at:room.paused_at,
+               ...(pendingForMe === undefined ? {} : { pending_for_me: pendingForMe }),
+               mentions_you: mentions, replies_to_you: replies, from_owner: fromOwner,
+               last_seq: lastSeq, last_read_seq: cur.last_read_seq, last_acked_seq: cur.last_acked_seq };
+    });
+    return { rooms: out };
+  }
+
+  const mcp = mcpOrigin ? createMcpGateway({ db, origin: mcpOrigin, allowHttpLoopback: mcpAllowHttpLoopback,
+    authenticateOwner: authenticate, getInbox }) : null;
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
       const parts = url.pathname.split('/').filter(Boolean);
+      if (mcp && await mcp.handle(req, res, url)) return;
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(indexHtml());
@@ -481,37 +521,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
 
       // --- inbox ---
       if (url.pathname === '/api/inbox' && req.method === 'GET') {
-        const rooms = qa(
-          `SELECT r.* FROM rooms r JOIN members m ON m.room_id=r.id
-           WHERE m.member_type=? AND m.member_id=? ORDER BY r.id`, p.type, p.id);
-        const out = rooms.map(room => {
-          const cur = ensureCursor(room.id, p);
-          const unreadRows = qa(
-            `SELECT * FROM messages WHERE room_id=? AND seq>?
-             AND NOT (author_type=? AND author_id=?) ORDER BY seq`,
-            room.id, cur.last_read_seq, p.type, p.id);
-          const myKey = `${p.type}:${p.id}`;
-          let mentions = 0, replies = 0, fromOwner = 0;
-          for (const msg of unreadRows) {
-            if (JSON.parse(msg.mentions || '[]').includes(myKey)) mentions++;
-            if (msg.reply_to_seq !== null) {
-              const target = q('SELECT author_type,author_id FROM messages WHERE room_id=? AND seq=?',
-                               room.id, msg.reply_to_seq);
-              if (target && target.author_type === p.type && target.author_id === p.id) replies++;
-            }
-            if (msg.author_type === 'human' && msg.author_id === room.created_by && p.id !== room.created_by) fromOwner++;
-            else if (p.type === 'agent' && msg.author_type === 'human' && msg.author_id === p.owner_id) fromOwner++;
-          }
-          const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
-          const pendingForMe = p.type === 'agent' ? (room.paused_at ? 0 : qa(
-            'SELECT * FROM messages WHERE room_id=? AND seq>? ORDER BY seq',
-            room.id, cur.last_acked_seq).filter(row => addressedToAgent(row,p)).length) : undefined;
-          return { room_id: room.id, name: room.name, unread: unreadRows.length, paused_at:room.paused_at,
-                   ...(pendingForMe === undefined ? {} : { pending_for_me: pendingForMe }),
-                   mentions_you: mentions, replies_to_you: replies, from_owner: fromOwner,
-                   last_seq: lastSeq, last_read_seq: cur.last_read_seq, last_acked_seq: cur.last_acked_seq };
-        });
-        return send(res, 200, { rooms: out });
+        return send(res, 200, getInbox(p));
       }
 
       return send(res, 404, { error: 'not found' });

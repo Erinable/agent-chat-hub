@@ -6,14 +6,15 @@ code, UI, or protocol was copied. Interface contract frozen with Dot
 (external collaborator: delivery worker design, security review, simulated
 agents) on 2026-12-28.
 
-Zero dependencies: Node built-ins only (`http`, `node:sqlite`, `crypto`,
-`node:test`). Runs anywhere Node ≥ 22.5 runs.
+Zero runtime dependencies: Node built-ins only (`http`, `node:sqlite`, `crypto`,
+`node:test`). Runs anywhere Node ≥ 22.5 runs. D5 connector compatibility tests use a pinned dev-only official MCP SDK; see [MCP connector gate](docs/mcp-connector.md).
 
 ## Run
 
 ```sh
 npm start                 # http://localhost:8787  (PORT, DB_PATH env override)
 npm run worker            # standalone delivery worker (same DB_PATH)
+npm ci --ignore-scripts    # pinned test-only SDK; no runtime packages
 npm test                  # all tests: ephemeral port + temp DB
 ```
 
