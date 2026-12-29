@@ -57,6 +57,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
                      workerIntervalMs = 500, budget: budgetOptions = {},
                      mcpOrigin = process.env.MCP_ORIGIN || '', mcpAllowHttpLoopback = false,
                      mcpWorkerEnabled = process.env.MCP_WORKER_ENABLED === '1',
+                     mcpPairingEnabled = process.env.MCP_PAIRING_ENABLED === '1',
                      mcpRedirectUris = (process.env.MCP_REDIRECT_URIS || '').split(',').map(s=>s.trim()).filter(Boolean) } = {}) {
   const budget = resolveBudget(budgetOptions);
   const db = openDb(dbPath);
@@ -350,7 +351,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   }
 
   const mcp = mcpOrigin ? createMcpGateway({ db, origin: mcpOrigin, allowHttpLoopback: mcpAllowHttpLoopback,
-    authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, redirectUris:mcpRedirectUris }) : null;
+    authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, pairingEnabled:mcpPairingEnabled, redirectUris:mcpRedirectUris }) : null;
 
   const server = http.createServer(async (req, res) => {
     try {
