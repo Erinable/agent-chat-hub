@@ -35,9 +35,8 @@ async function fixture(fn){
   await fn({app,origin,dir,req,owner,roomFor,paired});
  }finally{await app.close();fs.rmSync(dir,{recursive:true,force:true});}
 }
-test('async provider check-in defers without ACK, waits for human and reuses one remote id through local subprocess restart',async()=>fixture(async f=>{
+for(const provider of ['manus','devin','factory','cursor','paseo','tembo'])test(provider+' check-in defers without ACK, waits for human and reuses one remote id through local subprocess restart',async()=>fixture(async f=>{
  const worker=path.join(__dirname,'../src/connector-checkin.js'),handler=path.join(__dirname,'fixtures','fake-cloud-checkin-handler.js');
- for(const provider of ['manus','devin','factory','cursor','paseo']){
   const {agent,key,keyFile}=await f.paired(provider),room=await f.roomFor(agent,provider,'fixture work');
   const journal=path.join(f.dir,provider+'.sqlite'),jobs=path.join(f.dir,provider+'.jobs.sqlite'),phase=path.join(f.dir,provider+'.phase'),counter=path.join(f.dir,provider+'.count');
   fs.writeFileSync(phase,'running',{mode:0o600});
@@ -48,7 +47,7 @@ test('async provider check-in defers without ACK, waits for human and reuses one
    const r=await runProcess(args);assert.equal(r.code,0,r.err);assert.deepEqual(JSON.parse(r.out),{status:'pending',handled:0,replies:0,skipped:0,deferred:1});
    assert.equal((await inbox()).rooms[0].last_acked_seq,0);assert.equal(fs.readFileSync(counter,'utf8'),'create\n');
   }
-  fs.writeFileSync(phase,'waiting');const wait=await runProcess(args);assert.equal(wait.code,2,wait.err);
+  fs.writeFileSync(phase,'waiting');const wait=await runProcess(args);assert.equal(wait.code,2,provider+": "+wait.err);
   assert.deepEqual(JSON.parse(wait.out),{status:'needs_review',handled:0,replies:0,skipped:0,reason:provider==='cursor'?'provider_state_unconfirmed':'provider_waiting'});
   assert.equal((await inbox()).rooms[0].last_acked_seq,0);
   fs.writeFileSync(phase,'ready');const done=await runProcess(args);assert.equal(done.code,0,done.err);
@@ -59,7 +58,6 @@ test('async provider check-in defers without ACK, waits for human and reuses one
   assert(!done.out.includes(key.key));assert(!done.err.includes('synthetic-provider-token'));
   const again=await runProcess(args);assert.equal(JSON.parse(again.out).handled,0);
   assert.equal(fs.readFileSync(counter,'utf8'),'create\n');assert.equal(f.app.db.prepare('SELECT COUNT(*) n FROM messages WHERE room_id=?').get(room.id).n,2);
- }
 }));
 test('defer blocks the original room gap, not a separate room; review is not skip',async()=>fixture(async f=>{
  const {agent,keyFile}=await f.paired('worker'),room1=await f.roomFor(agent,'one','pending'),room2=await f.roomFor(agent,'two','independent');
@@ -83,7 +81,7 @@ test('actual cloud CLI is disabled without explicit network flag and private cre
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('ambiguous create through real handler chain is never retried and original item remains unacked',async()=>fixture(async f=>{
- for(const provider of ['manus','factory','cursor','paseo']){
+ for(const provider of ['manus','factory','cursor','paseo','tembo']){
  const {agent,keyFile}=await f.paired(provider),room=await f.roomFor(agent,'unknown-'+provider,'fixture work');
  const phase=path.join(f.dir,provider+'.phase'),counter=path.join(f.dir,provider+'.counter');fs.writeFileSync(phase,'lose',{mode:0o600});
  const args=[path.join(__dirname,'../src/connector-checkin.js'),'--key-file',keyFile,'--journal',path.join(f.dir,provider+'.journal.sqlite'),'--handler',process.execPath,'--allow-http-loopback'];
