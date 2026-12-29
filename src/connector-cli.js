@@ -71,7 +71,8 @@ function createConnectorClient({keyFile,origin:expectedOrigin,allowHttpLoopback=
   if(!/^[a-z][a-z0-9_]{0,63}$/.test(name)||!args||typeof args!=='object'||Array.isArray(args))throw Error('invalid tool arguments');
   return request(origin,'/connector/call',{...opts,method:'POST',body:{name,arguments:args}});
  }
- return {identity,call};
+ async function tools(){return request(origin,'/connector/tools',opts);}
+ return {identity,call,tools};
 }
 async function main(argv=process.argv.slice(2)){
  const o=parse(argv),file=o['--key-file'];
