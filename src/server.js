@@ -11,6 +11,7 @@ const { isAgentRecipient, frozenTargets } = require('./routing');
 const { resolveBudget, migrateBudget, checkBudget } = require('./budget');
 const { resolveServerWorkerIntervalMs } = require('./worker-process');
 const { migrateWakeProbe, bumpWake, pendingCount, rotateProbe, revokeProbe, readProbe } = require('./wake-probe');
+const {createWakeWait}=require('./wake-wait');
 const { createMcpGateway } = require('./mcp-gateway');
 
 const now = () => new Date().toISOString(); // UTC ISO8601 everywhere
@@ -54,7 +55,7 @@ function webhookUrlAllowed(raw) {
 }
 
 function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data.db'),
-                     workerIntervalMs = 500, budget: budgetOptions = {},
+                     workerIntervalMs = 500, budget: budgetOptions = {}, wakeWaitEnabled=process.env.WAKE_WAIT_ENABLED==='1',
                      mcpOrigin = process.env.MCP_ORIGIN || '', mcpAllowHttpLoopback = false,
                      mcpWorkerEnabled = process.env.MCP_WORKER_ENABLED === '1',
                      mcpPairingEnabled = process.env.MCP_PAIRING_ENABLED === '1',
@@ -360,8 +361,10 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   const mcp = mcpOrigin ? createMcpGateway({ db, origin: mcpOrigin, allowHttpLoopback: mcpAllowHttpLoopback,
     authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, pairingEnabled:mcpPairingEnabled,eventEnabled:mcpEventsEnabled,eventKey:mcpEventKey,eventTransport:mcpEventTransport,modernEnabled:mcpModernEnabled, redirectUris:mcpRedirectUris,nativeLoopbackRedirectUris:mcpNativeLoopbackRedirectUris }) : null;
 
+  const wakeWait=wakeWaitEnabled?createWakeWait({db,send}):null;
   function signalWake(agentId,roomId,reason){
     bumpWake(db,agentId);
+    wakeWait?.notify(agentId);
     if(mcp?.events){
       const generation=q('SELECT generation FROM agent_wake_signals WHERE agent_id=?',agentId).generation;
       mcp.events.enqueue(agentId,roomId,generation,reason);
@@ -393,6 +396,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
       }
       if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
       if (parts[0] !== 'api') return send(res, 404, { error: 'not found' });
+      if (url.pathname === '/api/wake/wait') return wakeWait?wakeWait.handle(req,res,url):send(res,404,{error:'not found'});
       if (url.pathname === '/api/wake/probe') {
         res.setHeader('Cache-Control','no-store');
         if (req.method !== 'GET') return send(res,405,{error:'method not allowed'});
@@ -470,6 +474,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
           if(req.method==='DELETE'){revokeProbe(db,agentId);return {revoked:true};}
           return {probe_token:rotateProbe(db,agentId,now())};
         });
+        if(result)wakeWait?.notify(agentId);
         return result ? send(res,req.method==='POST'?201:200,result) : send(res,404,{error:'agent not found'});
       }
       const revokeM = /^\/api\/agents\/(\d+)\/revoke$/.exec(url.pathname);
@@ -478,6 +483,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
         const agent = q('SELECT * FROM agents WHERE id=? AND owner_id=?', Number(revokeM[1]), p.id);
         if (!agent) return send(res, 404, { error: 'agent not found' });
         run('UPDATE agents SET revoked_at=? WHERE id=?', now(), agent.id);
+        wakeWait?.notify(agent.id);
         return send(res, 200, { agent: { id: agent.id, revoked_at: now() } });
       }
 
@@ -602,12 +608,12 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   });
 
   return {
-    server, db, runWorkerOnce, runEventWorkerOnce,
+    server, db, runWorkerOnce, runEventWorkerOnce, pendingWakeWaits:()=>wakeWait?.count()??0,
     listen(port = 0) {
       return new Promise(resolve => server.listen(port, () => resolve(server.address().port)));
     },
     async close() {
-      eventClosing=true;if(eventTimer)clearInterval(eventTimer);
+      wakeWait?.close();eventClosing=true;if(eventTimer)clearInterval(eventTimer);
       if (workerTimer) clearInterval(workerTimer);
       if(eventInFlight)try{await eventInFlight;}catch{}
       return new Promise(resolve => server.close(() => { try { db.close(); } catch {} resolve(); }));

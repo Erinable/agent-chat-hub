@@ -64,7 +64,7 @@ function revokeProbe(db, agentId) {
   db.prepare('DELETE FROM agent_wake_probes WHERE agent_id=?').run(agentId);
 }
 
-function readProbe(db, authorization) {
+function readProbeState(db, authorization) {
   const match=/^Bearer (wkp_[A-Za-z0-9_-]{43})$/.exec(authorization||'');
   if(!match)return null;
   // A consistent read snapshot, not BEGIN IMMEDIATE: probes never write.
@@ -74,8 +74,9 @@ function readProbe(db, authorization) {
       FROM agent_wake_probes p JOIN agents a ON a.id=p.agent_id
       LEFT JOIN agent_wake_signals s ON s.agent_id=a.id
       WHERE p.token_hash=? AND a.revoked_at IS NULL`).get(digest(match[1]));
-    const result=agent ? {pending_count:pendingCount(db,agent),generation:agent.generation} : null;
+    const result=agent ? {agentId:agent.id,snapshot:{pending_count:pendingCount(db,agent),generation:agent.generation}} : null;
     db.exec('COMMIT');return result;
   }catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
-module.exports={migrateWakeProbe,bumpWake,pendingCount,rotateProbe,revokeProbe,readProbe};
+function readProbe(db,authorization){return readProbeState(db,authorization)?.snapshot??null;}
+module.exports={migrateWakeProbe,bumpWake,pendingCount,rotateProbe,revokeProbe,readProbe,readProbeState};
