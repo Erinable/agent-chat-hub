@@ -13,7 +13,7 @@ function runProcess(command,args,env){
   child.on('close',code=>resolve({code,out,err}));
  });
 }
-test('six named CLI profiles plus Codex app-server complete local scoped Hub reply and ACK through real subprocess chain',async()=>{
+test('seven named CLI profiles plus Codex app-server complete local scoped Hub reply and ACK through real subprocess chain',async()=>{
  const port=await getPort(),origin='http://127.0.0.1:'+port,dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-provider-e2e-'));
  const app=createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:true,mcpPairingEnabled:true,mcpWorkerEnabled:true,mcpEventsEnabled:false,mcpModernEnabled:false});
  await new Promise(r=>app.server.listen(port,'127.0.0.1',r));
@@ -24,7 +24,7 @@ test('six named CLI profiles plus Codex app-server complete local scoped Hub rep
  try{
   const binDir=path.join(dir,'bin');fs.mkdirSync(binDir,{mode:0o700});
   function fake(name,fixture){fs.writeFileSync(path.join(binDir,name),'#!'+process.execPath+'\n'+fs.readFileSync(path.join(__dirname,'fixtures',fixture),'utf8'),{mode:0o700});}
-  fake('codex','fake-codex-cli.js');
+  fake('codex','fake-codex-cli.js');fake('pi','fake-pi-json.js');
   const appBin=path.join(dir,'app-bin'),appHome=path.join(dir,'app-home');fs.mkdirSync(appBin,{mode:0o700});fs.mkdirSync(appHome,{mode:0o700});
   fs.writeFileSync(path.join(appBin,'codex'),'#!'+process.execPath+'\n'+fs.readFileSync(path.join(__dirname,'fixtures','fake-codex-app-server.js'),'utf8'),{mode:0o700});fake('claude','fake-claude-code-cli.js');
   for(const name of ['fx','kiro-cli','cline','agy'])fake(name,'fake-acp-agent.js');
@@ -34,6 +34,7 @@ test('six named CLI profiles plus Codex app-server complete local scoped Hub rep
   const profiles=[
    {name:'codex',args:[adapter('codex-cli')],reply:'回执 1'},
    {name:'codex-app-server',args:[adapter('codex-app-server'),'--allow-provider','--codex-home',appHome,'--model','fixture-model'],reply:'app-server fixture final',fixturePath:appBin},
+   {name:'pi',args:[adapter('pi-json'),'--allow-provider','--provider-key-file',providerKey,'--model','fixture-model'],reply:'pi fixture 1\u2028ok'},
    {name:'claude-code',args:[adapter('claude-code-cli'),'--provider-key-file',providerKey,'--max-budget-usd','0.1'],reply:'claude fixture 1'},
    ...['fx','kiro','cline','antigravity'].map(profile=>({name:profile,args:[adapter('acp-cli'),'--profile',profile],reply:'hello world'})),
   ];
@@ -58,7 +59,7 @@ test('six named CLI profiles plus Codex app-server complete local scoped Hub rep
    const again=await runProcess(process.execPath,args,{...process.env,PATH:profile.fixturePath??binDir});
    assert.equal(again.code,0,profile.name+' '+again.err);assert.equal(JSON.parse(again.out).handled,0);
    assert.equal(app.db.prepare('SELECT COUNT(*) n FROM messages WHERE room_id=?').get(room.id).n,2);
-   if(['codex','codex-app-server'].includes(profile.name)){
+   if(['codex','codex-app-server','pi'].includes(profile.name)){
     await req('/api/rooms/'+room.id+'/messages',{method:'POST',bearer:owner.token,body:{text:'[failed] synthetic provider turn',op_key:'fixture-provider-failure-'+profile.name}});
     const failure=await runProcess(process.execPath,args,{...process.env,PATH:profile.fixturePath??binDir});
     assert.equal(failure.code,1);
