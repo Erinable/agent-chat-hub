@@ -57,13 +57,23 @@ test('synthetic fixture performs explicit DCR/PKCE/consent and tracks scoped inb
   assert.equal((await rpc('tools/call',{name:'reply',arguments:{}})).data.error.code,-32602);
  }finally{await f.close();}
 });
-test('test edge login rate limit and fixture expiry',async()=>{
- const f=await createFixture({origin,callback,ttlMs:1000});
+test('test edge login rate limit',async()=>{
+ const f=await createFixture({origin,callback,ttlMs:60000});
  try{
   for(let i=0;i<8;i++)assert.equal((await request(f,'/api/auth/login',{method:'POST',body:{email:f.owner.email,password:'wrong'}})).status,401);
   assert.equal((await request(f,'/api/auth/login',{method:'POST',body:{email:f.owner.email,password:'wrong'}})).status,429);
-  await new Promise(r=>f.edge.once('close',r));assert.equal(f.edge.listening,false);
  }finally{await f.close();}
+});
+test('fixture expiry closes listener independently of login workload',async()=>{
+ const f=await createFixture({origin,callback,ttlMs:1000});
+ let timeout;
+ try{
+  if(f.edge.listening)await Promise.race([
+    new Promise(r=>f.edge.once('close',r)),
+    new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('expiry did not close listener')),10000);})
+  ]);
+  assert.equal(f.edge.listening,false);
+ }finally{clearTimeout(timeout);await f.close();}
 });
 test('CLI refuses duplicate options, missing credentials output path and non-loopback public exposure config',async()=>{
  assert.throws(()=>parseArgs(['--origin',origin]),/required/);
@@ -71,9 +81,9 @@ test('CLI refuses duplicate options, missing credentials output path and non-loo
  await assert.rejects(()=>createFixture({origin:'http://hub.example.test',callback}),/HTTPS/);
 });
 
-test('CLI writes private one-use local receipt, prints only redacted evidence, cleans up on TTL',async()=>{
+test('CLI writes private one-use local receipt, prints only redacted evidence, cleans up on signal',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-connector-cli-')),receipt=path.join(dir,'private.json');
- const child=spawn(process.execPath,[path.join(__dirname,'../src/test-connector-server.js'),'--origin',origin,'--callback',callback,'--receipt-file',receipt,'--ttl-minutes','0.02'],{stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[path.join(__dirname,'../src/test-connector-server.js'),'--origin',origin,'--callback',callback,'--receipt-file',receipt,'--ttl-minutes','1'],{stdio:['ignore','pipe','pipe']});
  let out='',err='',password;
  try{
   const exited=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
@@ -82,6 +92,7 @@ test('CLI writes private one-use local receipt, prints only redacted evidence, c
     if(!password&&out.includes('fixture_ready')&&fs.existsSync(receipt)){
       const file=JSON.parse(fs.readFileSync(receipt,'utf8'));password=file.owner.password;
       assert.equal(fs.statSync(receipt).mode&0o777,0o600);
+      child.kill('SIGTERM');
     }
   });
   child.stderr.on('data',c=>err+=c);
