@@ -35,14 +35,15 @@ function createJobStore(file){
  task_id TEXT,result TEXT,error TEXT,updated_ms INTEGER NOT NULL
  );`);
  const get=key=>db.prepare('SELECT * FROM cloud_jobs WHERE job_key=?').get(key);
- function begin(identity,provider,connection,allowSubmit){
+ function begin(identity,provider,connection,allowSubmit,submissionRef=null){
+  if(submissionRef!==null&&(typeof submissionRef!=='string'||!submissionRef||submissionRef.length>1024))throw new CloudJobError('invalid_submission_reference');
   db.exec('BEGIN IMMEDIATE');
   try{
    let row=get(identity.key);
    if(row&&row.fingerprint!==identity.fingerprint)throw new CloudJobError('job_input_changed');
    let fresh=false;
    if(!row&&allowSubmit){
-    db.prepare("INSERT INTO cloud_jobs VALUES(?,?,?,?,'submitting',NULL,NULL,NULL,?)").run(identity.key,identity.fingerprint,provider,connection,Date.now());
+    db.prepare("INSERT INTO cloud_jobs VALUES(?,?,?,?,'submitting',?,NULL,NULL,?)").run(identity.key,identity.fingerprint,provider,connection,submissionRef,Date.now());
     row=get(identity.key);fresh=true;
    }
    db.exec('COMMIT');return {row,fresh};
@@ -58,11 +59,15 @@ function createJobStore(file){
  return {get,begin,move,close:()=>db.close()};
 }
 async function advanceCloud({provider,store,client,connection,input,profile,allowSubmit=false}){
- const identity=jobIdentity(provider,connection,input,profile),{row,fresh}=store.begin(identity,provider,connection,allowSubmit);
+ const identity=jobIdentity(provider,connection,input,profile);
+ // Some providers support a client-generated ID. Persist its exact value in
+ // the same pre-submit transaction; a response loss retains the reconcile ID.
+ const submissionRef=allowSubmit&&client.prepare?client.prepare(input,profile):null;
+ const {row,fresh}=store.begin(identity,provider,connection,allowSubmit,submissionRef);
  if(!row)return {state:'not_started',reason:'submission_not_authorized'};
  if(fresh){
   try{
-   const id=await client.submit(input,profile);
+   const id=await client.submit(input,profile,row.task_id);
    store.move(identity.key,'submitting','started',{taskId:id});
    return {state:'pending',reason:'provider_submitted'};
   }catch(e){

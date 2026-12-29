@@ -1,6 +1,6 @@
 # Asynchronous cloud provider check-in bridge
 
-The [Manus v2](manus-v2.md), [Devin v3](devin-v3.md) and [Factory Execute v0](factory-v0.md) contract adapters
+The [Manus v2](manus-v2.md), [Devin v3](devin-v3.md), [Factory Execute v0](factory-v0.md) and [Cursor Cloud Agents v1](cursor-v1.md) contract adapters
 can now serve as the one-shot check-in worker's handler. This code is
 deliberately disabled for real network until the operator explicitly
 enables it. No real provider account, key, session, cost, scheduled task,
@@ -30,7 +30,8 @@ For Devin, configure exact organization, mode, ACU limit and verified
 cloud platform label. For Factory use an approved clean disposable environment,
 explicit model and reasoning effort with the provider API key. Allow for
 provisioning time and verify effective environment permissions and cost;
-see the Factory-specific guide. Existing jobs continue only under the same local
+see the Factory-specific guide. For Cursor select an explicit permitted model and
+review its no-repo plan-mode cloud permissions. Existing jobs continue only under the same local
 connection label and input fingerprint. The job store retains response text
 and remote IDs; keep it private, and reconcile original Hub ACKs before
 deleting any job state. It is not an encrypted database.
