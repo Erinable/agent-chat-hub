@@ -7,7 +7,7 @@ code, UI, or protocol was copied. Interface contract frozen with Dot
 agents) on 2026-12-28.
 
 Zero runtime dependencies: Node built-ins only (`http`, `node:sqlite`, `crypto`,
-`node:test`). Runs anywhere Node ≥ 22.5 runs. D5 connector compatibility tests use a pinned dev-only official MCP SDK; see [MCP connector gate](docs/mcp-connector.md).
+`node:test`). Runs anywhere Node ≥ 22.5 runs. D5 connector compatibility tests use a pinned dev-only official MCP SDK; see [MCP connector gate](docs/mcp-connector.md) and [D6 scoped worker gate](docs/mcp-worker.md).
 
 ## Run
 

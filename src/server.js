@@ -55,7 +55,9 @@ function webhookUrlAllowed(raw) {
 
 function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data.db'),
                      workerIntervalMs = 500, budget: budgetOptions = {},
-                     mcpOrigin = process.env.MCP_ORIGIN || '', mcpAllowHttpLoopback = false } = {}) {
+                     mcpOrigin = process.env.MCP_ORIGIN || '', mcpAllowHttpLoopback = false,
+                     mcpWorkerEnabled = process.env.MCP_WORKER_ENABLED === '1',
+                     mcpRedirectUris = (process.env.MCP_REDIRECT_URIS || '').split(',').map(s=>s.trim()).filter(Boolean) } = {}) {
   const budget = resolveBudget(budgetOptions);
   const db = openDb(dbPath);
   migrateBudget(db);
@@ -287,8 +289,68 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
     return { rooms: out };
   }
 
+  function getMessages(p, room, after, limit, maxBytes=Infinity) {
+    const candidates = qa('SELECT * FROM messages WHERE room_id=? AND seq>? ORDER BY seq LIMIT ?',
+                    room.id, after, limit);
+    const messages=[]; let bytes=0;
+    for(const row of candidates){
+      const msg=serializeMessage(row,room,p), n=Number.isFinite(maxBytes)?Buffer.byteLength(JSON.stringify(msg)):0;
+      if(bytes+n>maxBytes){
+        if(!messages.length)return {error:'message exceeds MCP page size',code:'message_too_large'};
+        break;
+      }
+      messages.push(msg);bytes+=n;
+    }
+
+    const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
+    // reading advances last_read_seq (monotonic), ack untouched
+    if (messages.length) {
+      ensureCursor(room.id, p);
+      run(`UPDATE read_cursors SET last_read_seq=MAX(last_read_seq,?)
+           WHERE room_id=? AND member_type=? AND member_id=?`,
+          messages[messages.length - 1].seq, room.id, p.type, p.id);
+    }
+    const cur = ensureCursor(room.id, p);
+    return { messages,
+                            last_seq: lastSeq, paused_at: room.paused_at, last_read_seq: cur.last_read_seq,
+                            last_acked_seq: cur.last_acked_seq };
+  }
+  function ackMessages(p, room, seq, requireRead=false) {
+    return tx(db, () => {
+      const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
+      if (seq > lastSeq) return { error: 'ack seq exceeds room last_seq', code: 'ack_ahead', last_seq:lastSeq };
+      const before=ensureCursor(room.id, p);
+      if (requireRead && seq > before.last_read_seq) return {error:'ack exceeds last_read_seq',code:'ack_unread'};
+      run(`UPDATE read_cursors SET last_acked_seq=MAX(last_acked_seq,?)
+           WHERE room_id=? AND member_type=? AND member_id=?`, seq, room.id, p.type, p.id);
+      const cur = ensureCursor(room.id, p);
+      return { last_acked_seq: cur.last_acked_seq, last_read_seq: cur.last_read_seq };
+    });
+  }
+  function callWorkerTool(p, name, args) {
+    // The gateway validates shape and scopes; the server derives identity and
+    // reuses REST membership, routing, idempotency and ACK semantics.
+    const room=q('SELECT * FROM rooms WHERE id=?',args.room_id);
+    if(!room||!isMember(room.id,p))return {status:403,json:{error:'room not accessible'}};
+    const cursor=ensureCursor(room.id,p);
+    if(name==='read_messages'){
+      if((args.after??0)>cursor.last_read_seq)return {status:409,json:{error:'after exceeds read cursor',code:'read_gap'}};
+      const result=getMessages(p,room,args.after??0,args.limit??50,256*1024);
+      return {status:result.error?413:200,json:result};
+    }
+    if(name==='reply'){
+      if(args.reply_to_seq>cursor.last_read_seq)return {status:409,json:{error:'reply target is unread',code:'reply_unread'}};
+      return postMessage(p,room,{text:args.text,op_key:args.op_key,reply_to_seq:args.reply_to_seq});
+    }
+    if(name==='ack'){
+      const result=ackMessages(p,room,args.seq,true);
+      return {status:result.error?409:200,json:result};
+    }
+    return {status:400,json:{error:'unsupported tool'}};
+  }
+
   const mcp = mcpOrigin ? createMcpGateway({ db, origin: mcpOrigin, allowHttpLoopback: mcpAllowHttpLoopback,
-    authenticateOwner: authenticate, getInbox }) : null;
+    authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, redirectUris:mcpRedirectUris }) : null;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -488,33 +550,12 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
         if (sub === 'messages' && req.method === 'GET') {
           const after = Math.max(0, Number(url.searchParams.get('after') || 0) || 0);
           const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
-          const rows = qa('SELECT * FROM messages WHERE room_id=? AND seq>? ORDER BY seq LIMIT ?',
-                          room.id, after, limit);
-          const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
-          // reading advances last_read_seq (monotonic), ack untouched
-          if (rows.length) {
-            ensureCursor(room.id, p);
-            run(`UPDATE read_cursors SET last_read_seq=MAX(last_read_seq,?)
-                 WHERE room_id=? AND member_type=? AND member_id=?`,
-                rows[rows.length - 1].seq, room.id, p.type, p.id);
-          }
-          const cur = ensureCursor(room.id, p);
-          return send(res, 200, { messages: rows.map(r => serializeMessage(r, room, p)),
-                                  last_seq: lastSeq, paused_at: room.paused_at, last_read_seq: cur.last_read_seq,
-                                  last_acked_seq: cur.last_acked_seq });
+          return send(res, 200, getMessages(p, room, after, limit));
         }
         if (sub === 'ack' && req.method === 'POST') {
           const seq = body.seq;
           if (!Number.isSafeInteger(seq) || seq < 0) return send(res, 400, { error: 'seq (nonnegative safe integer) required' });
-          const result = tx(db, () => {
-            const lastSeq = q('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE room_id=?', room.id).s;
-            if (seq > lastSeq) return { error: 'ack seq exceeds room last_seq', code: 'ack_ahead', last_seq:lastSeq };
-            ensureCursor(room.id, p);
-            run(`UPDATE read_cursors SET last_acked_seq=MAX(last_acked_seq,?)
-                 WHERE room_id=? AND member_type=? AND member_id=?`, seq, room.id, p.type, p.id);
-            const cur = ensureCursor(room.id, p);
-            return { last_acked_seq: cur.last_acked_seq, last_read_seq: cur.last_read_seq };
-          });
+          const result = ackMessages(p, room, seq);
           return send(res, result.error ? 409 : 200, result);
         }
       }
