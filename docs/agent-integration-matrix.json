@@ -532,10 +532,15 @@
       },
       "family": "local-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "paseo-sdk"
+      ],
+      "evidence_boundary": "Paseo SDK 0.23.0 pinned public declarations, fresh explicitly isolated password-protected local daemon task, caller-generated agent/message IDs, persisted settlement and exact timeline evidence; injected fake client only. No real daemon, account, existing session, relay, Hub cloud or wake."
     },
     {
       "id": "herdr",
@@ -640,10 +645,15 @@
       },
       "family": "cloud-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "tembo-v1"
+      ],
+      "evidence_boundary": "Pinned Tembo Public API 1.0.0, explicit isolated owner project and exact Codex model, fresh private planning chat, durable caller UUID, stable wait.finished and exact original-message correlation; injected fake HTTP only. No real cloud account, inference, task, or wake."
     },
     {
       "id": "hoplite",
@@ -950,10 +960,15 @@
       },
       "family": "local-session",
       "stage": "documented",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "reference-reviewed",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "omp-yield"
+      ],
+      "evidence_boundary": "Pinned Oh My Pi 19.8.16 strict structured-output yield; exact OpenAI-qualified model, nonce, exit 0, no other reply accepted. Fake child via local Hub only; actual model, OMP runtime, offline/MCP behavior and wake untested."
     },
     {
       "id": "kiro",
@@ -1230,8 +1245,8 @@
       },
       "family": "local-session",
       "stage": "documented",
-      "implementation": "partial-config-local",
-      "local_test": "configuration-fragment-only",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "pachat_directory": {
         "tag": "opencode",
@@ -1240,10 +1255,12 @@
       },
       "interface_evidence": "reference-reviewed",
       "capability_evidence_refs": [
+        "one-shot-checkin",
         "stdio-bridge",
-        "stdio-config"
+        "stdio-config",
+        "opencode-v2"
       ],
-      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. No provider session or wake test."
+      "evidence_boundary": "Pinned OpenCode 2.6.7 V2 generated OpenAPI, fresh isolated HTTP session, exact queued user ID and digest, settled assistant stop and idle; fake HTTP via actual local Hub. Existing stdio fragment retained; no real server, V1, session or wake."
     },
     {
       "id": "qwen-code",
@@ -1258,15 +1275,17 @@
       },
       "family": "generic-mcp",
       "stage": "documented",
-      "implementation": "partial-config-local",
-      "local_test": "configuration-fragment-only",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
       "interface_evidence": "reference-reviewed",
       "capability_evidence_refs": [
+        "one-shot-checkin",
         "stdio-bridge",
-        "stdio-config"
+        "stdio-config",
+        "qwen-schema"
       ],
-      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. No provider session or wake test."
+      "evidence_boundary": "Pinned Qwen Code v0.34.0, exact bare tool-deny profile and source registry, synthetic init inventory and same-run structured terminal result with clean exit. Existing stdio fragment retained; no actual executable, registry, model, account or wake. Future offline mock-provider inventory gate required."
     },
     {
       "id": "deepseek-harness",
@@ -1625,7 +1644,7 @@
   },
   "release_base": "c745bbe891987331e605a39fef4ccec9df42365b",
   "live_test_policy": "owner deferred all live provider deployments, account pairing, schedulers and model runs; only local/isolated tests are in the current phase",
-  "evidence_main": "7ca9ec16e8c9c96206d70aea5b36175df7b62841",
+  "evidence_main": "826b8acd020d5fb113652046537dc865f8f0b100",
   "capability_evidence": {
     "scoped-remote-mcp": {
       "prs": [
@@ -1965,6 +1984,97 @@
         "docs/adapters/pi-json.md"
       ],
       "boundary": "Official package 1.12.0 source snapshot, exact version/catalog preflight and one settled JSON turn; synthetic Pi executable via real local scoped Hub only. No installed Pi, model, account, Roam/Durable or existing companion session/wake."
+    },
+    "paseo-sdk": {
+      "prs": [
+        27
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/paseo-sdk.js",
+        "src/cloud/job-store.js"
+      ],
+      "tests": [
+        "test/paseo-sdk-adapter.test.js",
+        "test/cloud-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/paseo-sdk.md"
+      ],
+      "boundary": "Paseo SDK 0.23.0 pinned public declarations, fresh explicitly isolated password-protected local daemon task, caller-generated agent/message IDs, persisted settlement and exact timeline evidence; injected fake client only. No real daemon, account, existing session, relay, Hub cloud or wake."
+    },
+    "opencode-v2": {
+      "prs": [
+        29
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/opencode-v2.js",
+        "src/cloud/job-store.js"
+      ],
+      "tests": [
+        "test/opencode-v2-adapter.test.js",
+        "test/opencode-v2-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/opencode-v2.md"
+      ],
+      "boundary": "Pinned OpenCode 2.6.7 V2 generated OpenAPI, fresh isolated HTTP session, exact queued user ID and digest, settled assistant stop and idle; fake HTTP via actual local Hub. Existing stdio fragment retained; no real server, V1, session or wake."
+    },
+    "omp-yield": {
+      "prs": [
+        30
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/omp-yield.js",
+        "src/adapters/process-runner.js"
+      ],
+      "tests": [
+        "test/omp-yield-adapter.test.js",
+        "test/provider-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/omp-yield.md"
+      ],
+      "boundary": "Pinned Oh My Pi 19.8.16 strict structured-output yield; exact OpenAI-qualified model, nonce, exit 0, no other reply accepted. Fake child via local Hub only; actual model, OMP runtime, offline/MCP behavior and wake untested."
+    },
+    "tembo-v1": {
+      "prs": [
+        31
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/cloud/tembo-v1.js",
+        "src/cloud/job-store.js",
+        "src/cloud/provider-http.js"
+      ],
+      "tests": [
+        "test/tembo-cloud-adapter.test.js",
+        "test/cloud-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/tembo-v1.md"
+      ],
+      "boundary": "Pinned Tembo Public API 1.0.0, explicit isolated owner project and exact Codex model, fresh private planning chat, durable caller UUID, stable wait.finished and exact original-message correlation; injected fake HTTP only. No real cloud account, inference, task, or wake."
+    },
+    "qwen-schema": {
+      "prs": [
+        32
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/qwen-schema.js",
+        "src/adapters/process-runner.js"
+      ],
+      "tests": [
+        "test/qwen-schema-adapter.test.js",
+        "test/qwen-schema-checkin-e2e.test.js"
+      ],
+      "docs": [
+        "docs/adapters/qwen-schema.md"
+      ],
+      "boundary": "Pinned Qwen Code v0.34.0, exact bare tool-deny profile and source registry, synthetic init inventory and same-run structured terminal result with clean exit. Existing stdio fragment retained; no actual executable, registry, model, account or wake. Future offline mock-provider inventory gate required."
     }
   },
   "related_config_artifacts": [
@@ -1976,10 +2086,24 @@
     }
   ],
   "local_evidence_counts": {
-    "named_modes_with_some_local_artifact": 19,
-    "named_provider_shape_fixture_modes": 11,
+    "named_modes_with_some_local_artifact": 22,
+    "named_provider_shape_fixture_modes": 16,
     "named_real_accepted_modes": 0,
     "generic_local_clients": 1,
     "optional_bridges_implemented": 0
-  }
+  },
+  "research_blockers": [
+    {
+      "row": "maestro",
+      "source_commit": "a5d8c5c728955c6e428b84d0e071cda3de53110c",
+      "source": "https://github.com/RunMaestro/Maestro/blob/a5d8c5c728955c6e428b84d0e071cda3de53110c/src/cli/services/agent-spawner.ts#L1205-L1216",
+      "boundary": "CLI soft-success can treat nonzero provider exit with streamed answer as success; public send result does not establish exact terminal proof. No ACK adapter or local coverage credit. Revisit a pinned interface with explicit terminal outcome."
+    },
+    {
+      "row": "agent-of-empires",
+      "source_commit": "62dcab2be4792f95fb0962d923c3cb81abe115ae",
+      "source": "https://github.com/agent-of-empires/agent-of-empires/blob/62dcab2be4792f95fb0962d923c3cb81abe115ae/src/acp/acp_client/connection/prompt.rs#L686-L697",
+      "boundary": "Watchdog may emit prompt_complete without ACP PromptResponse, and Stopped metadata cannot distinguish actual ACP end_turn from watchdog recovery. No terminal ACK adapter, no coverage credit. Revisit a pinned contract exposing exact terminal provider evidence."
+    }
+  ]
 }
