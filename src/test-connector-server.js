@@ -45,7 +45,7 @@ function validate({origin,callback,port=0,ttlMs=30*60*1000}){
 async function createFixture(config){
   const {base,port,ttlMs}=validate(config);
   const {origin,callback}=config;
-  const app=createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpWorkerEnabled:false,mcpPairingEnabled:false,mcpEventsEnabled:false,mcpRedirectUris:[callback]});
+  const app=createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpWorkerEnabled:false,mcpPairingEnabled:false,mcpEventsEnabled:false,mcpModernEnabled:false,mcpRedirectUris:[callback]});
   let edge, timer, closed=false, total=0;
   async function close(){
     if(closed)return;

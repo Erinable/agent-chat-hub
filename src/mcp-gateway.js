@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const { tx } = require('./db');
 const { createConnectorKeys } = require('./connector-keys');
+const modern = require('./mcp-modern');
 const { createMcpEvents,EVENT_SCOPE,EventRpcError,capable:eventCapable }=require('./mcp-events');
 
 const SCOPE = 'messages:read'; // D5 metadata-only; never expand an existing grant
@@ -134,7 +135,7 @@ function safeRedirect(uri,allowHttpLoopback) {
   catch{return false;}
 }
 
-function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,pairingEnabled=false,eventEnabled=false,eventKey,eventTransport,redirectUris=[]}) {
+function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,pairingEnabled=false,eventEnabled=false,eventKey,eventTransport,modernEnabled=false,redirectUris=[]}) {
   const base=new URL(origin);
   if(base.origin!==origin||base.username||base.password||!safeRedirect(origin,allowHttpLoopback))
     throw Error('MCP_ORIGIN must be an HTTPS origin (loopback HTTP only with explicit test option)');
@@ -439,14 +440,31 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
         const accept=String(req.headers.accept||'').toLowerCase();
         if(!accept.includes('application/json')||!accept.includes('text/event-stream'))return fail('not_acceptable',406);
         const version=req.headers['mcp-protocol-version'];
-        if(version!==undefined&&!PROTOCOLS.includes(version))return fail('unsupported_protocol_version');
+        if(!modernEnabled&&version!==undefined&&!PROTOCOLS.includes(version))return fail('unsupported_protocol_version');
         const b=await body(req,'application/json');
         principal=getPrincipal(req);
         if(!principal)return done(()=>json(res,401,{error:'invalid_token'},{'www-authenticate':`Bearer resource_metadata="${metadataUrl}", scope="${allowedScopes.join(' ')}"`}));
         if(b.jsonrpc!=='2.0'||typeof b.method!=='string')return done(()=>rpc(res,null,null,{code:-32600,message:'Invalid Request'},400));
-        if(!Object.hasOwn(b,'id'))return done(()=>{res.writeHead(202,{'cache-control':'no-store'});res.end();});
-        if(typeof b.id!=='string'&&typeof b.id!=='number')return done(()=>rpc(res,null,null,{code:-32600,message:'Invalid Request'},400));
+        const modernRequest=modernEnabled&&modern.isModernRequest(req.headers,b,PROTOCOLS);
+        if(!Object.hasOwn(b,'id'))return modernRequest?done(()=>rpc(res,null,null,{code:-32600,message:'Notifications unsupported'},400)):done(()=>{res.writeHead(202,{'cache-control':'no-store'});res.end();});
+        if(typeof b.id!=='string'&&!Number.isSafeInteger(b.id))return done(()=>rpc(res,null,null,{code:-32600,message:'Invalid Request'},400));
         const id=b.id;
+        const versions=[modern.MODERN,...PROTOCOLS];
+        let params=b.params;
+        if(modernRequest){
+          const checked=modern.validateModern(req.headers,b,versions);
+          if(checked.error)return done(()=>rpc(res,id,null,checked.error,400));
+          params=checked.args;
+        }
+        const success=(value,cache=false)=>done(()=>rpc(res,id,modernRequest?modern.result(value,cache):value));
+        const methodNotFound=()=>done(()=>rpc(res,id,null,{code:-32601,message:'Method not found'},modernRequest?404:200));
+        if(modernRequest&&b.method==='server/discover'){
+          if(Object.keys(params).length)return done(()=>rpc(res,id,null,{code:-32602,message:'Invalid discovery arguments'},400));
+          return done(()=>rpc(res,id,modern.discovery(versions,!!events&&eventCapable(principal))));
+        }
+        if(modernRequest&&['initialize','ping'].includes(b.method))return methodNotFound();
+        if(modernRequest&&['tools/list','events/list'].includes(b.method)&&Object.keys(params).length)
+          return done(()=>rpc(res,id,null,{code:-32602,message:'Invalid list arguments'},400));
         if(b.method==='initialize')return done(()=>rpc(res,id,{protocolVersion:PROTOCOLS.includes(b.params?.protocolVersion)?b.params.protocolVersion:PROTOCOLS[0],
           capabilities:{tools:{},...(events&&eventCapable(principal)?{events:{}}:{})},serverInfo:{name:'agent-chat-hub',version:'0.2.0'},instructions:'Only consented tools are listed. Inbox does not ACK; acknowledge only handled messages.'}));
         if(b.method==='ping')return done(()=>rpc(res,id,{}));
@@ -455,22 +473,22 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
           if(!current)return fail('invalid_token',401);
           try{
             const result=b.method==='events/list'?events.list(current):
-              b.method==='events/subscribe'?await events.subscribe(current,b.params,()=>getPrincipal(req)):events.unsubscribe(current,b.params);
-            return done(()=>rpc(res,id,result));
+              b.method==='events/subscribe'?await events.subscribe(current,params,()=>getPrincipal(req)):events.unsubscribe(current,params);
+            return success(result);
           }catch(e){
             const error=e instanceof EventRpcError?e.rpc:{code:-32603,message:'Event operation failed'};
             return done(()=>rpc(res,id,null,error));
           }
         }
-        if(b.method==='tools/list')return done(()=>rpc(res,id,{tools:visibleTools(principal)}));
+        if(b.method==='tools/list')return success({tools:visibleTools(principal)},true);
         if(b.method==='tools/call'){
           // Re-check after reading body: grant/agent may have been revoked while waiting.
           const current=getPrincipal(req);if(!current)return done(()=>json(res,401,{error:'invalid_token'},{'www-authenticate':`Bearer resource_metadata="${metadataUrl}", scope="${allowedScopes.join(' ')}"`}));
-          const result=scopedCall(current,b.params?.name,b.params?.arguments);
+          const result=scopedCall(current,params?.name,params?.arguments);
           if(!result)return done(()=>rpc(res,id,null,{code:-32602,message:'Invalid tool or arguments'}));
-          return done(()=>rpc(res,id,{content:[{type:'text',text:JSON.stringify(result.json)}],...(result.status>=400?{isError:true}:{})}));
+          return success({content:[{type:'text',text:JSON.stringify(result.json)}],...(result.status>=400?{isError:true}:{})});
         }
-        return done(()=>rpc(res,id,null,{code:-32601,message:'Method not found'}));
+        return methodNotFound();
       }
       return fail('not_found',404);
     }catch{return fail('invalid_request',400);}

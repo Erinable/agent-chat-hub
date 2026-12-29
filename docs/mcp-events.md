@@ -2,8 +2,9 @@
 
 This gate implements the initialization-based Streamable HTTP Events profile
 described in [OpenAI's MCP Events documentation](https://developers.openai.com/plugins/build/mcp-events).
-It does **not** implement the separate MCP 2.0 `server/discover` / 2026-07-28
-profile. Neither real ChatGPT/dots subscriptions nor any externally hosted
+This page covers legacy semantics; the separately opt-in [modern OpenAI
+webhook profile](mcp-modern.md) covers `server/discover` / 2026-07-28 wire
+requests, not the full Beta Events extension. Neither real ChatGPT/dots subscriptions nor any externally hosted
 callback have been tested. Do not deploy the fixture publicly.
 
 ## Explicit enablement

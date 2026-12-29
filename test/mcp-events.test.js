@@ -11,7 +11,7 @@ const KEY=Buffer.alloc(32,4).toString('base64'),SCOPE='messages:read events:subs
 const CALLBACK_URL='https://callback.example.test/private-fixture-path';
 async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p;}
 function digest(secret,body,headers){return 'v1,'+crypto.createHmac('sha256',Buffer.from(secret.slice(6),'base64')).update(headers['webhook-id']+'.'+headers['webhook-timestamp']+'.').update(body).digest('base64');}
-async function fixture(fn,{enabled=true,worker=true,persistent=false}={}){
+async function fixture(fn,{enabled=true,worker=true,persistent=false,modern=false}={}){
  const p=await port(),origin='http://127.0.0.1:'+p,dir=persistent?fs.mkdtempSync(path.join(os.tmpdir(),'hub-events-')):null;
  const captures=[];let handler=null;
  async function transport(url,body,headers,opts){
@@ -19,7 +19,7 @@ async function fixture(fn,{enabled=true,worker=true,persistent=false}={}){
   if(handler){const out=await handler(payload);if(out)return out;}
   return {status:200,body:payload.type==='verification'?JSON.stringify({challenge:payload.challenge}):''};
  }
- const opts={dbPath:dir?path.join(dir,'db.sqlite'):':memory:',workerIntervalMs:0,mcpEventIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:true,mcpWorkerEnabled:worker,mcpPairingEnabled:true,mcpEventsEnabled:enabled,mcpEventKey:KEY,mcpEventTransport:transport};
+ const opts={dbPath:dir?path.join(dir,'db.sqlite'):':memory:',workerIntervalMs:0,mcpEventIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:true,mcpWorkerEnabled:worker,mcpPairingEnabled:true,mcpEventsEnabled:enabled,mcpModernEnabled:modern,mcpEventKey:KEY,mcpEventTransport:transport};
  let app=createApp(opts);await app.listen(p);
  async function req(uri,{method='GET',bearer,body,form=false,headers={}}={}){
   const r=await fetch(origin+uri,{method,headers:{connection:'close',...(bearer?{authorization:'Bearer '+bearer}:{}),...(body!==undefined?{'content-type':form?'application/x-www-form-urlencoded':'application/json'}:{}),...headers},
@@ -170,4 +170,69 @@ test('expires without replay; ACK or pause can suppress stale work; expired leas
  // An expired subscription requires another challenge, no history replay.
  assert.equal((await f.rpc(k.key,'events/subscribe',f.params())).data.result.id,sub.id);
  assert.equal(await f.app.runEventWorkerOnce(),0);
+}));
+
+const MODERN='2026-07-28',META_VERSION='io.modelcontextprotocol/protocolVersion',META_CAPS='io.modelcontextprotocol/clientCapabilities';
+function modernCall(f,bearer,method,params={},overrides={}){
+ const meta={[META_VERSION]:MODERN,[META_CAPS]:{},'io.modelcontextprotocol/clientInfo':{name:'test-client',version:'1'}};
+ const headers={accept:'application/json, text/event-stream','mcp-protocol-version':MODERN,'mcp-method':method,...(params.name?{'mcp-name':params.name}:{}),...overrides.headers};
+ const body={jsonrpc:'2.0',id:1,method,params:{...params,_meta:{...meta,...overrides.meta}},...overrides.body};
+ return f.req('/mcp',{method:'POST',bearer,headers,body});
+}
+test('modern profile opt-in, discover is stateless and scope-private, legacy initialize unchanged',async()=>fixture(async f=>{
+ const k=await f.paired(FULL),old=await f.paired('messages:read');
+ const r=await modernCall(f,k.key,'server/discover');assert.equal(r.status,200);
+ assert.equal(r.data.result.resultType,'complete');assert.equal(r.data.result.supportedVersions[0],MODERN);
+ assert.deepEqual(r.data.result.capabilities.events,{});assert.equal(r.data.result.cacheScope,'private');assert.equal(r.data.result.ttlMs,0);
+ assert.equal(r.data.result._meta['io.modelcontextprotocol/serverInfo'].name,'agent-chat-hub');
+ assert.equal((await modernCall(f,old.key,'server/discover')).data.result.capabilities.events,undefined);
+ const legacy=(await f.rpc(k.key,'initialize',init)).data.result;
+ assert.equal(legacy.protocolVersion,'2025-11-25');assert.equal(legacy.resultType,undefined);assert.deepEqual(legacy.capabilities.events,{});
+ const tools=(await modernCall(f,old.key,'tools/list')).data.result;
+ assert.deepEqual(tools.tools.map(t=>t.name),['inbox']);assert.equal(tools.resultType,'complete');assert.equal(tools.cacheScope,'private');
+ const inbox=await modernCall(f,old.key,'tools/call',{name:'inbox',arguments:{}});
+ assert.equal(inbox.data.result.resultType,'complete');assert.equal(JSON.parse(inbox.data.result.content[0].text).rooms.length,1);
+ assert.equal((await modernCall(f,old.key,'tools/call',{name:'reply',arguments:{room_id:f.room.id}})).data.error.code,-32602);
+ const missing=await modernCall(f,old.key,'resources/list');assert.equal(missing.status,404);assert.equal(missing.data.error.code,-32601);
+ assert.equal((await modernCall(f,k.key,'initialize')).status,404);
+ assert.equal((await modernCall(f,k.key,'ping')).status,404);
+},{modern:true}));
+
+test('modern header/body mismatch and missing metadata rejected before mutation; unknown version returns supported list',async()=>fixture(async f=>{
+ const k=await f.paired(FULL),secret=f.params();
+ for(const options of [
+  {headers:{'mcp-method':'tools/list'}},
+  {headers:{'mcp-protocol-version':'2025-11-25'}},
+  {headers:{'mcp-name':'different'}},
+ ]){
+  const r=await modernCall(f,k.key,'events/subscribe',secret,options);
+  assert.equal(r.status,400);assert.equal(r.data.error.code,-32020);
+ }
+ const missing=await modernCall(f,k.key,'events/subscribe',secret,{meta:{[META_CAPS]:null}});assert.equal(missing.status,400);assert.equal(missing.data.error.code,-32602);
+ const unknown=await modernCall(f,k.key,'server/discover',{}, {headers:{'mcp-protocol-version':'2029-01-01'},meta:{[META_VERSION]:'2029-01-01'}});
+ assert.equal(unknown.status,400);assert.equal(unknown.data.error.code,-32022);assert(unknown.data.error.data.supported.includes(MODERN));
+ assert.equal(f.captures.length,0);
+ // Valid Base64 sentinel header is decoded and compared, not executed.
+ const encoded='=?base64?'+Buffer.from('inbox').toString('base64')+'?=';
+ const named=await modernCall(f,k.key,'tools/call',{name:'inbox',arguments:{}},{headers:{'mcp-name':encoded}});
+ assert.equal(named.status,200);assert.equal(named.data.result.resultType,'complete');
+ assert.equal((await modernCall(f,k.key,'tools/call',{name:'inbox',arguments:{}},{headers:{'mcp-name':'=?base64?bad?='}})).data.error.code,-32020);
+},{modern:true}));
+
+test('modern OpenAI webhook profile reuses same authenticated subscription and durable delivery as legacy',async()=>fixture(async f=>{
+ const k=await f.paired(FULL),params=f.params();
+ const list=await modernCall(f,k.key,'events/list');assert.equal(list.data.result.events[0].name,EVENT);assert.equal(list.data.result.resultType,'complete');
+ const sub=await modernCall(f,k.key,'events/subscribe',params);assert.equal(sub.data.result.resultType,'complete');assert(sub.data.result.id);
+ const legacy=(await f.rpc(k.key,'events/subscribe',params)).data.result;assert.equal(legacy.id,sub.data.result.id);
+ assert.equal(f.captures.length,1);
+ await f.post(f.room.id,'fixture','modern');assert.equal(await f.app.runEventWorkerOnce(),1);
+ const event=f.captures.at(-1);assert.equal(event.payload.name,EVENT);assert.equal(event.payload.cursor,null);
+ const stopped=await modernCall(f,k.key,'events/unsubscribe',{name:EVENT,arguments:{agent_id:f.agent.id},delivery:{mode:'webhook',url:CALLBACK_URL}});
+ assert.equal(stopped.data.result.resultType,'complete');await f.post(f.room.id,'after stop','after');assert.equal(await f.app.runEventWorkerOnce(),0);
+},{modern:true}));
+
+test('modern remains disabled by default and does not leak discovery or mutate events',async()=>fixture(async f=>{
+ const k=await f.paired();
+ const r=await modernCall(f,k.key,'server/discover');assert.equal(r.status,400);assert.equal(r.data.error,'unsupported_protocol_version');
+ assert.deepEqual((await f.rpc(k.key,'initialize',init)).data.result.capabilities.events,{});
 }));
