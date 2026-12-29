@@ -37,7 +37,7 @@ async function fixture(fn){
 }
 test('async provider check-in defers without ACK, waits for human and reuses one remote id through local subprocess restart',async()=>fixture(async f=>{
  const worker=path.join(__dirname,'../src/connector-checkin.js'),handler=path.join(__dirname,'fixtures','fake-cloud-checkin-handler.js');
- for(const provider of ['manus','devin']){
+ for(const provider of ['manus','devin','factory']){
   const {agent,key,keyFile}=await f.paired(provider),room=await f.roomFor(agent,provider,'fixture work');
   const journal=path.join(f.dir,provider+'.sqlite'),jobs=path.join(f.dir,provider+'.jobs.sqlite'),phase=path.join(f.dir,provider+'.phase'),counter=path.join(f.dir,provider+'.count');
   fs.writeFileSync(phase,'running',{mode:0o600});
@@ -83,10 +83,11 @@ test('actual cloud CLI is disabled without explicit network flag and private cre
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('ambiguous create through real handler chain is never retried and original item remains unacked',async()=>fixture(async f=>{
- const {agent,keyFile}=await f.paired('manus'),room=await f.roomFor(agent,'unknown','fixture work');
- const phase=path.join(f.dir,'phase'),counter=path.join(f.dir,'counter');fs.writeFileSync(phase,'lose',{mode:0o600});
- const args=[path.join(__dirname,'../src/connector-checkin.js'),'--key-file',keyFile,'--journal',path.join(f.dir,'journal.sqlite'),'--handler',process.execPath,'--allow-http-loopback'];
- for(const a of [path.join(__dirname,'fixtures','fake-cloud-checkin-handler.js'),'manus',path.join(f.dir,'jobs.sqlite'),phase,counter])args.push('--handler-arg',a);
+ for(const provider of ['manus','factory']){
+ const {agent,keyFile}=await f.paired(provider),room=await f.roomFor(agent,'unknown-'+provider,'fixture work');
+ const phase=path.join(f.dir,provider+'.phase'),counter=path.join(f.dir,provider+'.counter');fs.writeFileSync(phase,'lose',{mode:0o600});
+ const args=[path.join(__dirname,'../src/connector-checkin.js'),'--key-file',keyFile,'--journal',path.join(f.dir,provider+'.journal.sqlite'),'--handler',process.execPath,'--allow-http-loopback'];
+ for(const a of [path.join(__dirname,'fixtures','fake-cloud-checkin-handler.js'),provider,path.join(f.dir,provider+'.jobs.sqlite'),phase,counter])args.push('--handler-arg',a);
  for(let i=0;i<2;i++){
   const r=await runProcess(args);assert.equal(r.code,2,r.err);assert.equal(JSON.parse(r.out).reason,'submission_outcome_unknown');
   fs.writeFileSync(phase,'ready'); // would succeed if a second create were attempted
@@ -94,4 +95,5 @@ test('ambiguous create through real handler chain is never retried and original 
  assert.equal(fs.readFileSync(counter,'utf8'),'create\n');
  assert.equal((await f.req('/api/inbox',{bearer:agent.token})).rooms[0].last_acked_seq,0);
  assert.equal(f.app.db.prepare('SELECT COUNT(*) n FROM messages WHERE room_id=?').get(room.id).n,1);
+ }
 }));
