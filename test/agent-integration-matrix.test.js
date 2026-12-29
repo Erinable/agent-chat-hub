@@ -59,9 +59,14 @@ test('local evidence references concrete tracked source/test/docs, never a real 
   assert(r.capability_evidence_refs.includes(ref));assert.equal(r.real_test,'not-run');
  }
  for(const id of ['opencode','qwen-code'])assert(rows.find(r=>r.id===id).capability_evidence_refs.includes('stdio-config'));
- assert.deepEqual(data.research_blockers.map(b=>b.row).sort(),['agent-of-empires','maestro']);
+ assert.deepEqual(data.research_blockers.map(b=>b.row).sort(),['agent-of-empires','goose','maestro']);
  for(const b of data.research_blockers){
   assert.match(b.source_commit,/^[a-f0-9]{40}$/);assert(b.source.includes(b.source_commit)&&b.boundary);
-  const r=rows.find(r=>r.id===b.row);assert.equal(r.implementation,'not-provider-verified');assert.equal(r.real_test,'not-run');assert(!r.capability_evidence_refs);
+  const r=rows.find(r=>r.id===b.row);assert.equal(r.real_test,'not-run');
+  if(b.row==='goose'){
+   assert.equal(r.implementation,'partial-config-local');assert.equal(r.local_test,'configuration-fragment-only');
+   assert(r.capability_evidence_refs.every(ref=>evidence[ref].level!=='vendor-shape-fixture'));
+   for(const file of [b.screen,b.manual_test])assert(fs.statSync(path.join(root,file)).isFile(),file);
+  }else{assert.equal(r.implementation,'not-provider-verified');assert(!r.capability_evidence_refs);}
  }
 });
