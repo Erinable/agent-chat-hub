@@ -62,7 +62,8 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
                      mcpModernEnabled = process.env.MCP_MODERN_ENABLED === '1',
                      mcpEventKey = process.env.MCP_EVENT_KEY,
                      mcpEventTransport, mcpEventIntervalMs = 500,
-                     mcpRedirectUris = (process.env.MCP_REDIRECT_URIS || '').split(',').map(s=>s.trim()).filter(Boolean) } = {}) {
+                     mcpRedirectUris = (process.env.MCP_REDIRECT_URIS || '').split(',').map(s=>s.trim()).filter(Boolean),
+                     mcpNativeLoopbackRedirectUris = (process.env.MCP_NATIVE_LOOPBACK_REDIRECT_URIS || '').split(',').map(s=>s.trim()).filter(Boolean) } = {}) {
   if((mcpEventsEnabled||mcpModernEnabled)&&!mcpOrigin)throw Error('MCP Events/modern profile requires MCP_ORIGIN');
   if(!Number.isSafeInteger(mcpEventIntervalMs)||mcpEventIntervalMs<0)throw Error('invalid MCP Events interval');
   const budget = resolveBudget(budgetOptions);
@@ -357,7 +358,7 @@ function createApp({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 
   }
 
   const mcp = mcpOrigin ? createMcpGateway({ db, origin: mcpOrigin, allowHttpLoopback: mcpAllowHttpLoopback,
-    authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, pairingEnabled:mcpPairingEnabled,eventEnabled:mcpEventsEnabled,eventKey:mcpEventKey,eventTransport:mcpEventTransport,modernEnabled:mcpModernEnabled, redirectUris:mcpRedirectUris }) : null;
+    authenticateOwner: authenticate, getInbox, callWorkerTool, workerEnabled:mcpWorkerEnabled, pairingEnabled:mcpPairingEnabled,eventEnabled:mcpEventsEnabled,eventKey:mcpEventKey,eventTransport:mcpEventTransport,modernEnabled:mcpModernEnabled, redirectUris:mcpRedirectUris,nativeLoopbackRedirectUris:mcpNativeLoopbackRedirectUris }) : null;
 
   function signalWake(agentId,roomId,reason){
     bumpWake(db,agentId);

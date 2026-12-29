@@ -135,15 +135,27 @@ function safeRedirect(uri,allowHttpLoopback) {
   catch{return false;}
 }
 
-function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,pairingEnabled=false,eventEnabled=false,eventKey,eventTransport,modernEnabled=false,redirectUris=[]}) {
+// RFC 8252 loopback port exception. Match the raw, canonical literal host and
+// allowlisted path; never use URL host/path normalization to expand the policy.
+// This profile intentionally supports no callback query or percent-escapes.
+function nativeLoopbackKey(uri) {
+  if(typeof uri!=='string'||uri.length>2048)return null;
+  const m=/^http:\/\/(127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?(\/[A-Za-z0-9._~/-]*)$/.exec(uri);
+  if(!m||m[0]!==uri||Number(m[2]??80)>65535||m[3].includes('//')||m[3].split('/').some(x=>x==='.'||x==='..'))return null;
+  return 'http://'+m[1]+m[3];
+}
+function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,getInbox,callWorkerTool,workerEnabled=false,pairingEnabled=false,eventEnabled=false,eventKey,eventTransport,modernEnabled=false,redirectUris=[],nativeLoopbackRedirectUris=[]}) {
   const base=new URL(origin);
   if(base.origin!==origin||base.username||base.password||!safeRedirect(origin,allowHttpLoopback))
     throw Error('MCP_ORIGIN must be an HTTPS origin (loopback HTTP only with explicit test option)');
   const resource=origin+'/mcp', metadataUrl=origin+'/.well-known/oauth-protected-resource/mcp';
   const allowedScopes=[...(workerEnabled?WORKER_SCOPES:[SCOPE]),...(eventEnabled?[EVENT_SCOPE]:[])];
-  const redirectAllowed=uri=>safeRedirect(uri,allowHttpLoopback)&&(!redirectUris.length||redirectUris.includes(uri));
   if(!Array.isArray(redirectUris)||redirectUris.some(uri=>!safeRedirect(uri,allowHttpLoopback))) throw Error('invalid MCP_REDIRECT_URIS');
-  if(!allowHttpLoopback&&!redirectUris.length)throw Error('MCP_REDIRECT_URIS exact callback allowlist required');
+  if(!Array.isArray(nativeLoopbackRedirectUris)||nativeLoopbackRedirectUris.some(uri=>typeof uri!=='string'||nativeLoopbackKey(uri)!==uri)||new Set(nativeLoopbackRedirectUris).size!==nativeLoopbackRedirectUris.length)throw Error('invalid MCP_NATIVE_LOOPBACK_REDIRECT_URIS');
+  if(!allowHttpLoopback&&!redirectUris.length&&!nativeLoopbackRedirectUris.length)throw Error('MCP_REDIRECT_URIS or native loopback callback allowlist required');
+  const nativeAllowed=uri=>nativeLoopbackRedirectUris.includes(nativeLoopbackKey(uri));
+  const redirectAllowed=uri=>nativeAllowed(uri)||(safeRedirect(uri,allowHttpLoopback)&&((!redirectUris.length&&!nativeLoopbackRedirectUris.length&&allowHttpLoopback)||redirectUris.includes(uri)));
+  const registeredRedirect=(registered,uri)=>registered.includes(uri)||(nativeAllowed(uri)&&registered.some(r=>nativeLoopbackKey(r)===nativeLoopbackKey(uri)));
   function parseScope(value,fallback=SCOPE,permitted=allowedScopes){
     if(value==null||value==='')value=fallback;
     if(typeof value!=='string'||value.length>128)return null;
@@ -332,7 +344,7 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
         const a=Object.create(null);for(const [k,v] of url.searchParams){if(Object.hasOwn(a,k))return fail('invalid_request');a[k]=v;}
         const c=client(a.client_id);
         const requestedScope=c&&parseScope(a.scope,SCOPE,c.scope.split(' ').filter(x=>allowedScopes.includes(x)));
-        if(!c||!requestedScope||!redirectAllowed(a.redirect_uri)||!JSON.parse(c.redirects).includes(a.redirect_uri)||a.response_type!=='code'||
+        if(!c||!requestedScope||!redirectAllowed(a.redirect_uri)||!registeredRedirect(JSON.parse(c.redirects),a.redirect_uri)||a.response_type!=='code'||
           a.code_challenge_method!=='S256'||!isChallenge(a.code_challenge)||a.resource!==resource||
           (a.state!==undefined&&a.state.length>1024)) return fail('invalid_request');
         const requestId=token('mcq_');
@@ -346,7 +358,7 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
         const b=await body(req,'application/json');if(!secretString(b.request_id))return fail('invalid_request');
         const result=tx(db,()=>{
           const r=q('SELECT * FROM mcp_requests WHERE request_hash=?',hash(b.request_id));
-          if(!r||r.expiry_ms<=Date.now())return null;
+          if(!r||r.expiry_ms<=Date.now()||!redirectAllowed(r.redirect_uri))return null;
           run('DELETE FROM mcp_requests WHERE request_hash=?',r.request_hash);
           const redirect=new URL(r.redirect_uri);redirect.searchParams.set('error','access_denied');redirect.searchParams.set('iss',origin);
           if(r.state!==null)redirect.searchParams.set('state',r.state);
@@ -388,7 +400,7 @@ function createMcpGateway({db,origin,allowHttpLoopback=false,authenticateOwner,g
             const c=q('SELECT * FROM mcp_codes WHERE code_hash=?',hash(b.code));
             if(!c)return {error:'invalid_grant'};
             const g=grant(c.grant_id);
-            if(!validGrant(g)||g.client_id!==b.client_id||c.expiry_ms<=t||c.redirect_uri!==b.redirect_uri||
+            if(!validGrant(g)||g.client_id!==b.client_id||c.expiry_ms<=t||c.redirect_uri!==b.redirect_uri||!redirectAllowed(c.redirect_uri)||
               !scopeMatches(b.scope,g.scope))return {error:'invalid_grant'};
             if(!isVerifier(b.code_verifier)||c.challenge!==base64sha(b.code_verifier)){
               if(c.failed_attempts+1>=MAX_CODE_FAILURES)run('DELETE FROM mcp_codes WHERE code_hash=?',c.code_hash);

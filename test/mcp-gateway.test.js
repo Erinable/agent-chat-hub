@@ -16,11 +16,11 @@ const {auth}=require('@modelcontextprotocol/sdk/client/auth.js');
 
 const scope='messages:read';
 async function getPort(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const port=s.address().port;await new Promise(r=>s.close(r));return port;}
-async function fixture(fn,{persistent=false,workerEnabled=false,redirectUris=[]}={}){
+async function fixture(fn,{persistent=false,workerEnabled=false,redirectUris=[],nativeLoopbackRedirectUris=[],nativeOnly=false}={}){
  const tls=Boolean(process.env.D5_TEST_TLS_CERT);
  const port=await getPort(), origin=(tls?'https':'http')+'://127.0.0.1:'+port, resource=origin+'/mcp';
  const dir=persistent?fs.mkdtempSync(path.join(os.tmpdir(),'hub-mcp-db-')):null;
- const opts={dbPath:dir?path.join(dir,'state.db'):':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:!tls,mcpWorkerEnabled:workerEnabled,mcpRedirectUris:tls&&redirectUris.length===0?[callback]:redirectUris};
+ const opts={dbPath:dir?path.join(dir,'state.db'):':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:!tls,mcpWorkerEnabled:workerEnabled,mcpRedirectUris:tls&&!nativeOnly&&redirectUris.length===0?[callback]:redirectUris,mcpNativeLoopbackRedirectUris:nativeLoopbackRedirectUris};
  let app=createApp(opts);
  const backend=await app.listen(tls?0:port);
  let proxy;
@@ -151,9 +151,9 @@ test('same official SDK flow over certificate-validated local HTTPS reverse prox
   assert.equal(generate.status,0,'fixture certificate generation failed');
   const env={...process.env,D5_TEST_TLS_KEY:key,D5_TEST_TLS_CERT:cert,NODE_EXTRA_CA_CERTS:cert};
   delete env.NODE_TEST_CONTEXT;
-  const result=spawnSync(process.execPath,['--test','--test-name-pattern','^(official SDK 1.32.3 discovers|D6: explicit worker scopes)',__filename],{env,encoding:'utf8',timeout:20000});
+  const result=spawnSync(process.execPath,['--test','--test-name-pattern','^(official SDK 1.32.3 discovers|D6: explicit worker scopes|native-only policy admits|official SDK native loopback)',__filename],{env,encoding:'utf8',timeout:20000});
   assert.equal(result.status,0,result.stdout+'\n'+result.stderr);
-  assert.match(result.stdout,/pass 2/);
+  assert.match(result.stdout,/pass 4/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -312,3 +312,74 @@ test('D6: token endpoint limits attempts across one registered client before IP 
  const throttled=await exchange(f,c,v,'invalid-code');assert.equal(throttled.status,429);assert.equal(throttled.headers.get('retry-after'),'60');
  assert.equal((await exchange(f,other,v,'invalid-code')).status,400);
 }));
+
+
+const native4='http://127.0.0.1/oauth/callback',native6='http://[::1]/oauth/callback';
+test('native-only policy admits a loopback port exception, then binds code to actual callback via PKCE',async()=>fixture(async f=>{
+ const listener=http.createServer((req,res)=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(Object.fromEntries(new URL(req.url,'http://127.0.0.1').searchParams)));});
+ await new Promise(r=>listener.listen(0,'127.0.0.1',r));
+ try{
+  const actual=`http://127.0.0.1:${listener.address().port}/oauth/callback`;
+  const c=await register(f,{redirect_uris:[native4]});
+  const v=verifier(),page=await f.ok(authorizeUrl(f,c,v,{redirect_uri:actual}));assert(page.includes(actual));
+  const id=page.match(/const id="(mcq_[A-Za-z0-9_-]+)"/)[1];
+  const approve=await f.ok('/oauth/consent',{method:'POST',bearer:f.a.token,body:{request_id:id,agent_id:f.ag.agent.id}});
+  const u=new URL(approve.redirect);assert.equal(u.origin+u.pathname,actual);assert.equal(u.searchParams.get('iss'),f.origin);
+  const result=await (await fetch(approve.redirect)).json();assert.equal(result.state,'fixture-state');assert(result.code);
+  assert.equal((await exchange(f,c,v,result.code,{redirect_uri:native4})).status,400);
+  const t=await exchange(f,c,v,result.code,{redirect_uri:actual});assert.equal(t.status,200);
+  assert.equal((await rpc(f,t.data.access_token,'tools/list')).status,200);
+  assert.equal((await exchange(f,c,v,result.code,{redirect_uri:actual})).status,400);
+  assert.equal((await f.request('/oauth/register',{method:'POST',body:{redirect_uris:[callback]}})).status,400);
+ }finally{listener.closeAllConnections();await new Promise(r=>listener.close(r));}
+},{nativeLoopbackRedirectUris:[native4],nativeOnly:true}));
+
+test('native callback policy rejects alternate hosts, paths, queries, fragments and parser aliases; web callbacks stay exact',async()=>fixture(async f=>{
+ const illegal=['http://localhost:9999/oauth/callback','http://127.1:9999/oauth/callback','http://2130706433:9999/oauth/callback','http://127.0.0.1.example.test:9999/oauth/callback','http://127.0.0.2:9999/oauth/callback','http://127.0.0.1:65536/oauth/callback','http://127.0.0.1:0/oauth/callback','http://127.0.0.1:080/oauth/callback','http://[::ffff:127.0.0.1]:9999/oauth/callback','http://127.0.0.1:9999/oauth/other','http://127.0.0.1:9999/oauth/../oauth/callback','http://127.0.0.1:9999/oauth/%63allback','http://127.0.0.1:9999/oauth/callback?x=1','http://127.0.0.1:9999/oauth/callback#x','http://user@127.0.0.1:9999/oauth/callback','http://127.0.0.1:9999/oauth/callback\n'];
+ const c=await register(f,{redirect_uris:[native4]});const v=verifier();
+ for(const uri of illegal){assert.equal((await f.request('/oauth/register',{method:'POST',body:{redirect_uris:[uri]}})).status,400,uri);assert.equal((await f.request(authorizeUrl(f,c,v,{redirect_uri:uri}))).status,400,uri);}
+ // Even the second configured host is not registered for this client.
+ assert.equal((await f.request(authorizeUrl(f,c,v,{redirect_uri:'http://[::1]:49201/oauth/callback'}))).status,400);
+ const c6=await register(f,{redirect_uris:['http://[::1]:49152/oauth/callback']});
+ assert.equal((await f.request(authorizeUrl(f,c6,v,{redirect_uri:'http://[::1]:49201/oauth/callback'}))).status,200);
+ const web=await register(f);assert.equal((await f.request(authorizeUrl(f,web,v,{redirect_uri:'https://client.example.test:8443/callback'}))).status,400);
+ assert.equal((await f.request(authorizeUrl(f,web,v))).status,200);
+},{redirectUris:[callback],nativeLoopbackRedirectUris:[native4,native6]}));
+
+test('native callback policy is not implicitly enabled and malformed policy fails closed',async()=>{
+ await fixture(async f=>{assert.equal((await f.request('/oauth/register',{method:'POST',body:{redirect_uris:[native4]}})).status,400);},{redirectUris:[callback]});
+ for(const invalid of [[null],['http://localhost/cb'],['http://127.0.0.1:80/cb'],['http://127.0.0.1/cb?x=y'],['http://127.0.0.1/a/../cb'],[native4,native4]])
+  assert.throws(()=>createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:'https://example.test',mcpNativeLoopbackRedirectUris:invalid}),/MCP_NATIVE_LOOPBACK_REDIRECT_URIS/);
+ assert.throws(()=>createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:'http://127.0.0.1:9090',mcpNativeLoopbackRedirectUris:[native4]}),/MCP_ORIGIN/);
+});
+
+test('removing configured loopback callback blocks outstanding consent, denial redirect and code exchange',async()=>fixture(async f=>{
+ const c=await register(f,{redirect_uris:[native4]});const v=verifier(),actual='http://127.0.0.1:49200/oauth/callback';
+ const {code}=await consent(f,authorizeUrl(f,c,v,{redirect_uri:actual}));
+ const page=await f.ok(authorizeUrl(f,c,v,{redirect_uri:actual}));const id=page.match(/const id="(mcq_[A-Za-z0-9_-]+)"/)[1];
+ await f.restart({mcpNativeLoopbackRedirectUris:[]});
+ assert.equal((await f.request('/oauth/consent',{method:'POST',bearer:f.a.token,body:{request_id:id,agent_id:f.ag.agent.id}})).status,400);
+ assert.equal((await f.request('/oauth/deny',{method:'POST',body:{request_id:id}})).status,400);
+ assert.equal((await exchange(f,c,v,code,{redirect_uri:actual})).status,400);
+},{persistent:true,redirectUris:[callback],nativeLoopbackRedirectUris:[native4]}));
+
+
+test('official SDK native loopback DCR, consent, callback and MCP read',async()=>fixture(async f=>{
+ const listener=http.createServer((req,res)=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(Object.fromEntries(new URL(req.url,'http://127.0.0.1').searchParams)));});
+ await new Promise(r=>listener.listen(0,'127.0.0.1',r));
+ let info,tokens,codeVerifier,authorizationUrl,discovery;
+ const actual=`http://127.0.0.1:${listener.address().port}/oauth/callback`;
+ const provider={redirectUrl:actual,clientMetadata:{redirect_uris:[actual],client_name:'Native SDK fixture',token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']},
+ state:()=> 'fixture-state',clientInformation:()=>info,saveClientInformation:i=>info=i,tokens:()=>tokens,saveTokens:t=>tokens=t,saveCodeVerifier:v=>codeVerifier=v,codeVerifier:()=>codeVerifier,
+ redirectToAuthorization:u=>authorizationUrl=u,saveDiscoveryState:d=>discovery=d,discoveryState:()=>discovery};
+ try{
+  assert.equal(await auth(provider,{serverUrl:new URL(f.resource),resourceMetadataUrl:new URL(f.origin+'/.well-known/oauth-protected-resource/mcp')}),'REDIRECT');
+  assert.equal(info.redirect_uris[0],actual);assert.equal(discovery.resourceMetadata.resource,f.resource);
+  const page=await f.ok(authorizationUrl),id=page.match(/const id="(mcq_[A-Za-z0-9_-]+)"/)[1];assert(page.includes(actual));
+  const approval=await f.ok('/oauth/consent',{method:'POST',bearer:f.a.token,body:{request_id:id,agent_id:f.ag.agent.id}});
+  const result=await (await fetch(approval.redirect)).json();assert.equal(result.state,'fixture-state');assert.equal(result.iss,f.origin);
+  assert.equal(await auth(provider,{serverUrl:new URL(f.resource),authorizationCode:result.code}),'AUTHORIZED');
+  const client=new Client({name:'native-sdk-test',version:'1.0.0'}),transport=new StreamableHTTPClientTransport(new URL(f.resource),{authProvider:provider});
+  try{await client.connect(transport);const out=await client.callTool({name:'inbox',arguments:{}});assert.deepEqual(JSON.parse(out.content[0].text).rooms.map(x=>x.room_id),[f.ar.id]);}finally{await client.close();}
+ }finally{listener.closeAllConnections();await new Promise(r=>listener.close(r));}
+},{nativeOnly:true,nativeLoopbackRedirectUris:[native4]}));
