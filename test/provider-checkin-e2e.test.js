@@ -13,7 +13,7 @@ function runProcess(command,args,env){
   child.on('close',code=>resolve({code,out,err}));
  });
 }
-test('six named CLI profiles complete local scoped Hub reply and ACK through real subprocess chain',async()=>{
+test('six named CLI profiles plus Codex app-server complete local scoped Hub reply and ACK through real subprocess chain',async()=>{
  const port=await getPort(),origin='http://127.0.0.1:'+port,dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-provider-e2e-'));
  const app=createApp({dbPath:':memory:',workerIntervalMs:0,mcpOrigin:origin,mcpAllowHttpLoopback:true,mcpPairingEnabled:true,mcpWorkerEnabled:true,mcpEventsEnabled:false,mcpModernEnabled:false});
  await new Promise(r=>app.server.listen(port,'127.0.0.1',r));
@@ -24,13 +24,16 @@ test('six named CLI profiles complete local scoped Hub reply and ACK through rea
  try{
   const binDir=path.join(dir,'bin');fs.mkdirSync(binDir,{mode:0o700});
   function fake(name,fixture){fs.writeFileSync(path.join(binDir,name),'#!'+process.execPath+'\n'+fs.readFileSync(path.join(__dirname,'fixtures',fixture),'utf8'),{mode:0o700});}
-  fake('codex','fake-codex-cli.js');fake('claude','fake-claude-code-cli.js');
+  fake('codex','fake-codex-cli.js');
+  const appBin=path.join(dir,'app-bin'),appHome=path.join(dir,'app-home');fs.mkdirSync(appBin,{mode:0o700});fs.mkdirSync(appHome,{mode:0o700});
+  fs.writeFileSync(path.join(appBin,'codex'),'#!'+process.execPath+'\n'+fs.readFileSync(path.join(__dirname,'fixtures','fake-codex-app-server.js'),'utf8'),{mode:0o700});fake('claude','fake-claude-code-cli.js');
   for(const name of ['fx','kiro-cli','cline','agy'])fake(name,'fake-acp-agent.js');
   const providerKey=path.join(dir,'fake-provider.key');fs.writeFileSync(providerKey,'synthetic-provider-key\n',{mode:0o600});
   const owner=await req('/api/auth/register',{method:'POST',body:{email:'owner@example.test',name:'Owner',password:'fixture-password'}});
   const worker=path.join(__dirname,'../src/connector-checkin.js'),adapter=name=>path.join(__dirname,'../src/adapters',name+'.js');
   const profiles=[
    {name:'codex',args:[adapter('codex-cli')],reply:'回执 1'},
+   {name:'codex-app-server',args:[adapter('codex-app-server'),'--allow-provider','--codex-home',appHome,'--model','fixture-model'],reply:'app-server fixture final',fixturePath:appBin},
    {name:'claude-code',args:[adapter('claude-code-cli'),'--provider-key-file',providerKey,'--max-budget-usd','0.1'],reply:'claude fixture 1'},
    ...['fx','kiro','cline','antigravity'].map(profile=>({name:profile,args:[adapter('acp-cli'),'--profile',profile],reply:'hello world'})),
   ];
@@ -45,19 +48,19 @@ test('six named CLI profiles complete local scoped Hub reply and ACK through rea
    await req('/api/rooms/'+room.id+'/messages',{method:'POST',bearer:owner.token,body:{text:'fixture work',op_key:'fixture-'+profile.name}});
    const args=[worker,'--key-file',keyFile,'--journal',journal,'--handler',process.execPath,'--allow-http-loopback'];
    for(const a of profile.args)args.push('--handler-arg',a);
-   const result=await runProcess(process.execPath,args,{...process.env,PATH:binDir,HUB_TEST_SECRET:'synthetic-only'});
+   const result=await runProcess(process.execPath,args,{...process.env,PATH:profile.fixturePath??binDir,HUB_TEST_SECRET:'synthetic-only'});
    assert.equal(result.code,0,profile.name+' '+result.err);assert.deepEqual(JSON.parse(result.out),{status:'complete',handled:1,replies:1,skipped:0},profile.name);
    assert(!result.out.includes(key.key));assert(!result.err.includes(key.key));assert(!result.out.includes('synthetic-provider-key'));
    const rows=app.db.prepare('SELECT seq,author_id,author_type,reply_to_seq,text FROM messages WHERE room_id=? ORDER BY seq').all(room.id);
    assert.equal(rows.length,2);assert.equal(rows[1].author_type,'agent');assert.equal(rows[1].author_id,agent.agent.id);assert.equal(rows[1].reply_to_seq,1);assert.equal(rows[1].text,profile.reply);
    const inbox=await req('/api/inbox',{bearer:agent.token});assert.equal(inbox.rooms[0].last_acked_seq,1);assert.equal(inbox.rooms[0].pending_for_me,0);
    // Restarted worker has no pending work, not another model invocation.
-   const again=await runProcess(process.execPath,args,{...process.env,PATH:binDir});
+   const again=await runProcess(process.execPath,args,{...process.env,PATH:profile.fixturePath??binDir});
    assert.equal(again.code,0,profile.name+' '+again.err);assert.equal(JSON.parse(again.out).handled,0);
    assert.equal(app.db.prepare('SELECT COUNT(*) n FROM messages WHERE room_id=?').get(room.id).n,2);
-   if(profile.name==='codex'){
-    await req('/api/rooms/'+room.id+'/messages',{method:'POST',bearer:owner.token,body:{text:'[failed] synthetic provider turn',op_key:'fixture-provider-failure'}});
-    const failure=await runProcess(process.execPath,args,{...process.env,PATH:binDir});
+   if(['codex','codex-app-server'].includes(profile.name)){
+    await req('/api/rooms/'+room.id+'/messages',{method:'POST',bearer:owner.token,body:{text:'[failed] synthetic provider turn',op_key:'fixture-provider-failure-'+profile.name}});
+    const failure=await runProcess(process.execPath,args,{...process.env,PATH:profile.fixturePath??binDir});
     assert.equal(failure.code,1);
     assert(!failure.err.includes('synthetic provider secret'));
     const pending=await req('/api/inbox',{bearer:agent.token});
