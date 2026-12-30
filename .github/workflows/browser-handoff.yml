@@ -1,0 +1,53 @@
+name: Synthetic browser handoff
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'test/browser-handoff-smoke.py'
+      - 'test/fixtures/handoff_webdriver.py'
+      - 'test/fixtures/visible-handoff-harness.js'
+      - '.github/workflows/browser-handoff.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Check installed browser and run real loopback UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          node --version
+          python3 --version
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          export CHROMEDRIVER_PATH="$(command -v chromedriver)"
+          "$CHROMIUM_PATH" --version
+          "$CHROMEDRIVER_PATH" --version
+          python3 -B test/browser-handoff-smoke.py --webdriver --output-dir "$RUNNER_TEMP/hub-visible-ui"
+          python3 - "$RUNNER_TEMP/hub-visible-ui" <<'PY'
+          import hashlib, json, pathlib, subprocess, sys
+          path = pathlib.Path(sys.argv[1])
+          receipt = json.loads((path / "receipt.json").read_text())
+          assert receipt["source_commit"] == subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert not receipt["working_tree_changed"]
+          assert receipt["browser_backend"] == "webdriver"
+          assert receipt["screenshot_sha256"] == hashlib.sha256((path / "directed-timeline.png").read_bytes()).hexdigest()
+          print(json.dumps(receipt, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-browser-handoff
+          path: ${{ runner.temp }}/hub-visible-ui/
+          if-no-files-found: error
+          retention-days: 3

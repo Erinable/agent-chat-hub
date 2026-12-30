@@ -11,6 +11,9 @@ With Node 24 and Python 3 on POSIX:
 python test/browser-handoff-smoke.py --api-only --output-dir /tmp/hub-handoff-api
 # Optional, only with a working installed Chromium and Python Playwright:
 CHROMIUM_PATH=/path/to/chromium python test/browser-handoff-smoke.py --output-dir /tmp/hub-handoff-ui
+# Alternatively, already installed Chrome and matching ChromeDriver, stdlib only:
+CHROMIUM_PATH=/path/to/google-chrome CHROMEDRIVER_PATH=/path/to/chromedriver \
+  python test/browser-handoff-smoke.py --webdriver --output-dir /tmp/hub-handoff-webdriver
 ```
 
 Use new output directories. API-only does not require Playwright and writes
@@ -18,6 +21,19 @@ only a receipt; the browser mode additionally opens the actual room UI and
 writes a screenshot of the directed handoff and the DOM visibility timestamps.
 The browser mode **must actually run** to claim the latter. No need to
 download a browser, open a public interface, or install another connector.
+Both browser transports use identical login, room selection, timeline observer,
+linked-row assertions, and screenshot checks. The WebDriver path checks
+installed major versions, launches a disposable browser with an unavailable
+proxy for non-loopback requests, checks native message poll and browser
+errors, and never invokes Selenium Manager or downloads a driver.
+
+The separate pull-request browser job is only for relevant fixture changes
+in this repository. It checks out the exact head with read-only access,
+uses the hosted runner’s preinstalled Chrome/ChromeDriver (fails if missing),
+runs the Hub and browser on the same runner loopback, and retains only the
+synthetic receipt and screenshot. It is not a test on an owner device, a
+public deployment, a provider call or native wake evidence. No browser
+installation or fallback from a failed browser run to API-only success.
 
 Expected cases:
 
