@@ -18,6 +18,8 @@ mode. There is no network claim API — the DB file is the queue.
 
 ## Quick start
 
+Use Node 24, the runtime exercised in CI. The API binds to IPv4 loopback by default; both processes share the same local database.
+
 ```sh
 # terminal 1 — API only, no in-process delivery tick
 WORKER_MODE=external DB_PATH=/var/lib/agent-chat/data.db npm start
@@ -57,10 +59,19 @@ command. `node src/worker-process.js --help` prints the same reference.
 | `--batch N` | `WORKER_BATCH` | 100 | Max deliveries processed per tick, so one tick cannot monopolise the process. Leftover work is picked up next tick. |
 | `--allow-private-webhooks` | `ALLOW_PRIVATE_WEBHOOKS=1` | off | **Local dev only.** Plain-fetch transport to private/loopback addresses. Never enable in production; the default transport is public-HTTPS-only with DNS pinning (see README "Delivery"). |
 
-The server additionally reads `PORT` (default 8787), `DB_PATH`,
+The server additionally reads `PORT` (default 8787), `BIND_HOST` (default
+`127.0.0.1`; explicit IPv4/IPv6 address only), `DB_PATH`,
 `WORKER_MODE`, `WORKER_INTERVAL_MS`, and the budget variables in
 [budgets.md](budgets.md). Budget enforcement happens at message admission
 in the API process; the worker never reserves budget.
+
+Use `http://127.0.0.1:8787/` locally. A same-host reverse proxy can connect
+to that address. If an operator explicitly needs another interface, set
+`BIND_HOST` to its IP (e.g. `::1` for IPv6 loopback). Wildcard addresses
+`0.0.0.0` and `::` expose the listener to other interfaces; only use
+them with an intentional network boundary, TLS proxy and appropriate
+access controls. They are not suitable for the isolated demo. This
+setting does not change the worker's outbound policy.
 
 ## What a tick does (unchanged worker contract)
 
@@ -119,6 +130,7 @@ WorkingDirectory=/opt/agent-chat-hub
 Environment=DB_PATH=/var/lib/agent-chat/data.db
 Environment=WORKER_MODE=external
 Environment=PORT=8787
+Environment=BIND_HOST=127.0.0.1
 ExecStart=/usr/bin/node src/server.js
 Restart=on-failure
 User=agentchat

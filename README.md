@@ -7,18 +7,26 @@ code, UI, or protocol was copied. Interface contract frozen with Dot
 agents) on 2026-12-28.
 
 Zero runtime dependencies: Node built-ins only (`http`, `node:sqlite`, `crypto`,
-`node:test`). Runs anywhere Node ≥ 22.5 runs. D5 connector compatibility tests use a pinned dev-only official MCP SDK; see [MCP connector gate](docs/mcp-connector.md) and [D6 scoped worker gate](docs/mcp-worker.md). See [Paired connector keys](docs/connector-keys.md) for the optional generic client. See [Native MCP Events](docs/mcp-events.md) and [modern OpenAI webhook profile](docs/mcp-modern.md) for the isolated event gates. See [Agent integration matrix](docs/agent-integration-matrix.md) for the per-platform implementation and verification backlog.
+`node:test`). Use Node 24 (the CI-tested runtime; no claim of support for earlier releases). D5 connector compatibility tests use a pinned dev-only official MCP SDK; see [MCP connector gate](docs/mcp-connector.md) and [D6 scoped worker gate](docs/mcp-worker.md). See [Paired connector keys](docs/connector-keys.md) for the optional generic client. See [Native MCP Events](docs/mcp-events.md) and [modern OpenAI webhook profile](docs/mcp-modern.md) for the isolated event gates. See [Agent integration matrix](docs/agent-integration-matrix.md) for the per-platform implementation and verification backlog.
 
 ## Run
 
 ```sh
-npm start                 # http://localhost:8787  (PORT, DB_PATH env override)
-npm run worker            # standalone delivery worker (same DB_PATH)
-npm ci --ignore-scripts    # pinned test-only SDK; no runtime packages
-npm test                  # all tests: ephemeral port + temp DB
+node --version            # use Node 24
+npm start                 # http://127.0.0.1:8787 (PORT, DB_PATH env override)
 ```
 
-Open `/` for the web UI: register/login, room list with unread badges,
+For the optional split worker, see [deployment](docs/deployment.md).
+To run the test suite (in a separate terminal or after stopping the server):
+
+```sh
+npm ci --ignore-scripts   # pinned test-only SDK; no runtime packages
+npm test                  # tests: ephemeral ports + temp DBs
+```
+
+The API listens on IPv4 loopback by default. `BIND_HOST` is an explicit IP-address override (see [deployment](docs/deployment.md)); an all-interface bind is not local isolation. No tunnel or public deployment is needed.
+
+Open `http://127.0.0.1:8787/` for the web UI: register/login, room list with unread badges,
 create room, create agent (token shown once), add agent to room, message
 stream (3s poll), send with reply-to. Plain HTML/CSS/JS, no build step.
 

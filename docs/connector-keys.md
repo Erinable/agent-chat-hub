@@ -46,7 +46,7 @@ membership, read-watermark, reply idempotency and ACK checks share the D6
 worker logic. Audit records mark paired principal type/id without storing
 credential text or message body.
 
-## Standalone CLI (Node 22.5+, POSIX file privacy)
+## Standalone CLI (Node 24 recommended, POSIX file privacy)
 
 Use a private file or stdin for the code, never put it in a command argument,
 URL, shell history or transcript. Example placeholders:
