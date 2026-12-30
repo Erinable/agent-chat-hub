@@ -10,6 +10,7 @@ import socket
 import subprocess
 import time
 from urllib.request import build_opener, ProxyHandler, Request
+from urllib.error import HTTPError
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 
@@ -26,8 +27,20 @@ class Driver:
         data = None if body is None else json.dumps(body).encode()
         req = Request(self.url + path, data=data, method=method,
                       headers={"Content-Type": "application/json"})
-        with self.http.open(req, timeout=15) as response:
-            return json.load(response)["value"]
+        try:
+            with self.http.open(req, timeout=15) as response:
+                return json.load(response)["value"]
+        except HTTPError as exc:
+            # Report only the protocol status and machine-readable error,
+            # not the session URL, raw messages, or request/response data.
+            value = json.load(exc).get("value", {})
+            error = value.get("error", "unknown error")
+            if not isinstance(error, str) or not re.fullmatch(r"[a-z ]{1,60}", error):
+                error = "unknown error"
+            message = value.get("message", "")
+            net = re.search(r"net::ERR_[A-Z_]+", message) if isinstance(message, str) else None
+            raise RuntimeError(f"WebDriver HTTP {exc.code}: {error}"
+                               + (" / " + net[0] if net else "")) from None
 
     def call(self, method, path, body=None):
         return self.request(method, "/session/" + self.session + path, body)
@@ -92,7 +105,7 @@ class Driver:
             if event["method"] == "Network.requestWillBeSent":
                 requests[rid] = params["request"]["url"]
             elif event["method"] == "Network.responseReceived":
-                if params["response"]["status"] < 400:
+                if params["response"]["status"] == 200:
                     responses.add(rid)
                 else:
                     failed.add(rid)
@@ -146,7 +159,8 @@ def webdriver(origin, temp):
                     "--disable-sync", "--disable-component-update", "--disable-dev-shm-usage",
                     "--no-first-run", "--no-default-browser-check",
                     "--proxy-server=http://127.0.0.1:1",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+                    "--proxy-bypass-list=127.0.0.1;localhost",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
                 ]},
                 "goog:loggingPrefs": {"browser": "ALL", "performance": "ALL"},
             }}})
