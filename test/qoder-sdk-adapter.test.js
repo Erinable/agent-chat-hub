@@ -1,0 +1,19 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const {validateInit,validateReply,verifyWire,verifyHandshake,runQoder}=require('../src/adapters/qoder-sdk');
+const uid=()=>crypto.randomUUID(),session=uid(),nonce=uid(),key='synthetic-no-key',profile={session,model:'fixture',cwd:'/tmp/isolated'};
+function frames(){const text=JSON.stringify({correlation:nonce,reply:'same exact answer'}),init={type:'system',subtype:'init',uuid:uid(),session_id:session,qodercli_version:'1.1.81',protocol_version:'1.5.0',apiKeySource:'temporary',cwd:profile.cwd,model:profile.model,permissionMode:'default',tools:[],skills:[],plugins:[],agents:[],mcp_servers:[]},a={type:'assistant',uuid:uid(),session_id:session,parent_tool_use_id:null,message:{role:'assistant',model:profile.model,content:[{type:'text',text}],stop_reason:'end_turn'}},r={type:'result',subtype:'success',uuid:uid(),session_id:session,stop_reason:'end_turn',is_error:false,num_turns:1,result:text,permission_denials:[]},c={type:'control_response',response:{subtype:'success',request_id:'init-request',response:{agents:[],skills:[],memory:{enabled:false,generationEnabled:false,turnCompleteEnabled:false,consumptionEnabled:false,roots:[]}}}};return {init,a,r,c,raw:[c,init,a,r],events:[init,a,r]};}
+test('Qoder exact version, isolated startup and raw handshake must succeed before input',async()=>{
+ const f=frames();assert.equal(verifyHandshake(f.raw.slice(0,2),profile),f.init);
+ for(const [k,v] of Object.entries({qodercli_version:'1.2.0',protocol_version:null,session_id:uid(),model:'other',cwd:'/tmp/other',permissionMode:'bypassPermissions',tools:['Shell'],skills:['skill'],plugins:[{}],mcp_servers:[{}],agents:['agent'],apiKeySource:'user'})){const {init}=frames();assert.throws(()=>validateInit({...init,[k]:v},profile),{code:'qoder_profile_mismatch'},k);}
+ for(const change of [s=>s.agents.push({}),s=>s.skills.push({}),s=>s.memory.enabled=true,s=>s.memory.consumptionEnabled=true,s=>s.evolution={skill:{enabled:false,generationEnabled:true}}]){const {raw,c}=frames();change(c.response.response);assert.throws(()=>verifyHandshake(raw.slice(0,2),profile),{code:'qoder_profile_mismatch'});}
+ await assert.rejects(runQoder({},{}),{code:'qoder_explicit_provider_required'});
+});
+test('Matching nonce plus result.success is not enough: both stop reasons and fresh unsynthetic turn are required',()=>{
+ const f=frames();assert.deepEqual(verifyWire(f.raw,f.events,profile,nonce,key),{kind:'reply',text:'same exact answer'});
+ for(const reason of ['max_tokens','refusal','tool_use','pause_turn','stop_sequence',null,undefined])for(const side of ['assistant','result','both']){const {a,r,events}=frames();if(side!=='result')a.message.stop_reason=reason;if(side!=='assistant')r.stop_reason=reason;assert.throws(()=>validateReply(events,profile,nonce,key),{code:'qoder_invalid_terminal'},`${reason}:${side}`);}
+ for(const change of [({r})=>r.terminal_reason='hook_stopped',({r})=>r.origin={kind:'task-notification'},({r})=>r.error_code=500,({r})=>r.permission_denials.push({}),({r})=>r.num_turns=2,({r})=>r.session_id=uid(),({a})=>a.aborted=true,({a})=>a.isApiErrorMessage=true,({a})=>a.parent_tool_use_id='child',({a})=>a.message.content.push({type:'tool_use',name:'Shell'}),({a})=>a.message.model='other',({a,r})=>r.uuid=a.uuid,({r})=>r.result='{"correlation":"wrong","reply":"same exact answer"}']){const f=frames();change(f);assert.throws(()=>validateReply(f.events,profile,nonce,key),{code:'qoder_invalid_terminal'});}
+});
+test('Qoder rejects missing, extra, malformed or SDK-filtered wire records',()=>{
+ for(const change of [f=>f.raw.pop(),f=>f.raw.push({...f.r,uuid:uid()}),f=>f.raw.splice(2,0,{type:'tool_use'}),f=>f.raw[0].response.subtype='error',f=>f.events[1]={...f.a,uuid:uid()}]){const f=frames();change(f);assert.throws(()=>verifyWire(f.raw,f.events,profile,nonce,key));}
+});
