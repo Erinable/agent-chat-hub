@@ -1,6 +1,6 @@
 # Qoder — pinned SDK local process, reply only
 
-**Evidence level: named synthetic adapter.** The actual published TypeScript SDK is exercised against an original fake CLI; the Hub check-in, message write and ACK run on loopback. No Qoder CLI binary, account authentication, actual model request, provider-side tools inventory, or native wake has been tested. It is not a Qoder IDE, Qoder Cloud Agent, QoderWake, or ACP implementation.
+**Author evidence level: synthetic adapter (matrix credit held separately).** The actual published TypeScript SDK is exercised against an original fake CLI; the Hub check-in, message write and ACK run on loopback. No Qoder CLI binary, account authentication, actual model request, provider-side tools inventory, or native wake has been tested. It is not a Qoder IDE, Qoder Cloud Agent, QoderWake, or ACP implementation. Independent standard review and exact-head CI passed; the owner waived the optional independent SDK rerun. The author’s optional screen was run, not independently repeated. See the [matrix](../agent-integration-matrix.md) for the conservative uncredited-candidate record.
 
 ## Exact version and transport
 

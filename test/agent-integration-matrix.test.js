@@ -36,6 +36,11 @@ test('local evidence references concrete tracked source/test/docs, never a real 
    for(const ref of r.capability_evidence_refs)assert(Object.hasOwn(evidence,ref),ref);
    if(r.local_test==='synthetic-provider-shape')assert(r.capability_evidence_refs.some(ref=>evidence[ref].level==='vendor-shape-fixture'),r.id);
    if(r.local_test==='configuration-fragment-only')assert(r.capability_evidence_refs.some(ref=>evidence[ref].level==='configuration-fragment'),r.id);
+  }else if(r.uncredited_adapter_ref){
+   assert.equal(r.implementation,'merged-adapter-credit-held',r.id);
+   assert.equal(r.local_test,'synthetic-provider-shape-credit-held',r.id);
+   assert.equal(data.uncredited_adapter_evidence[r.uncredited_adapter_ref]?.row,r.id);
+   assert(r.evidence_boundary,r.id);
   }else assert.equal(r.implementation,r.kind==='bridge'?'optional-separate-scope':'not-provider-verified',r.id);
  }
  assert.deepEqual(data.local_evidence_counts,{
@@ -54,19 +59,49 @@ test('local evidence references concrete tracked source/test/docs, never a real 
  assert(codex.capability_evidence_refs.includes('codex-cli')&&codex.capability_evidence_refs.includes('codex-app-server'));
  assert(rows.find(r=>r.id==='mcp-client').capability_evidence_refs.includes('wake-wait'));
  assert.equal(evidence['wake-wait'].level,'generic-protocol');
- for(const [id,ref] of [['factory','factory-v0'],['cursor','cursor-v1'],['pi','pi-json'],['paseo','paseo-sdk'],['opencode','opencode-v2'],['omp','omp-yield'],['tembo','tembo-v1'],['qwen-code','qwen-schema']]){
+ for(const [id,ref] of [['factory','factory-v0'],['cursor','cursor-v1'],['pi','pi-json'],['paseo','paseo-sdk'],['opencode','opencode-v2'],['omp','omp-yield'],['tembo','tembo-v1'],['qwen-code','qwen-schema'],['kimi-code','kimi-v2-acp']]){
   const r=rows.find(r=>r.id===id);assert.equal(r.local_test,'synthetic-provider-shape');
   assert(r.capability_evidence_refs.includes(ref));assert.equal(r.real_test,'not-run');
  }
  for(const id of ['opencode','qwen-code'])assert(rows.find(r=>r.id===id).capability_evidence_refs.includes('stdio-config'));
- assert.deepEqual(data.research_blockers.map(b=>b.row).sort(),['agent-of-empires','goose','maestro']);
+ assert.deepEqual(data.research_blockers.map(b=>b.row).sort(),['agent-of-empires','amp','gemini-cli','goose','maestro']);
  for(const b of data.research_blockers){
-  assert.match(b.source_commit,/^[a-f0-9]{40}$/);assert(b.source.includes(b.source_commit)&&b.boundary);
+  assert(b.boundary&&b.source);
+  if(b.source_commit){
+   assert.match(b.source_commit,/^[a-f0-9]{40}$/);assert(b.source.includes(b.source_commit));
+   if(b.source_blob)assert.match(b.source_blob,/^[a-f0-9]{40}$/);
+  }else{
+   assert.equal(b.row,'amp');
+   assert.match(b.source_sha256,/^[a-f0-9]{64}$/);
+   assert.match(b.retrieved_date,/^\d{4}-\d{2}-\d{2}$/);
+  }
   const r=rows.find(r=>r.id===b.row);assert.equal(r.real_test,'not-run');
-  if(b.row==='goose'){
+  if(['goose','gemini-cli'].includes(b.row)){
    assert.equal(r.implementation,'partial-config-local');assert.equal(r.local_test,'configuration-fragment-only');
    assert(r.capability_evidence_refs.every(ref=>evidence[ref].level!=='vendor-shape-fixture'));
-   for(const file of [b.screen,b.manual_test])assert(fs.statSync(path.join(root,file)).isFile(),file);
   }else{assert.equal(r.implementation,'not-provider-verified');assert(!r.capability_evidence_refs);}
+  if(b.screen||b.manual_test){
+   for(const file of [b.screen,b.manual_test])assert(fs.statSync(path.join(root,file)).isFile(),file);
+  }
  }
+});
+
+test('merged candidates held out of coverage retain exact independent/author evidence and no credit',()=>{
+ const fs=require('node:fs'),path=require('node:path'),root=path.join(__dirname,'..');
+ const held=data.uncredited_adapter_evidence;
+ assert.deepEqual(Object.keys(held),['qoder-sdk']);
+ const q=held['qoder-sdk'],r=data.rows.find(row=>row.id===q.row);
+ assert.equal(r.uncredited_adapter_ref,'qoder-sdk');
+ assert(!r.capability_evidence_refs);
+ assert.equal(r.real_test,'not-run');
+ assert.equal(q.independent_optional_sdk_test,'waived-not-run');
+ assert.equal(q.coverage_credit,false);
+ assert.match(q.merged_commit,/^[a-f0-9]{40}$/);
+ assert.match(q.reviewed_head,/^[a-f0-9]{40}$/);
+ assert(q.independent_standard_test&&q.author_optional_sdk_test&&q.boundary);
+ for(const f of [...q.implementation,...q.tests,...q.docs])assert(fs.statSync(path.join(root,f)).isFile(),f);
+ assert(!Object.hasOwn(data.capability_evidence,'qoder-sdk'));
+ assert.equal(data.local_evidence_counts.named_modes_with_some_local_artifact,23);
+ assert.equal(data.local_evidence_counts.named_provider_shape_fixture_modes,17);
+ assert(data.local_evidence_policy.includes('uncredited_adapter_evidence'));
 });

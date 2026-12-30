@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-29",
+  "as_of": "2026-12-30",
   "swb_release": "1.1.13",
   "swb_docs_commit": "4e644d673d5470a8b666fa4ac6c6d3f34f694540",
   "source_policy": "public provider list for coverage only; use vendor docs, standards and original code for implementation. No third-party account data, source mirror or proprietary API replication.",
@@ -330,7 +330,13 @@
       "implementation": "not-provider-verified",
       "local_test": "not-provider-specific",
       "real_test": "not-run",
-      "interface_evidence": "reference-reviewed"
+      "interface_evidence": "vendor-partial",
+      "vendor_evidence": [
+        {
+          "source": "https://ampcode.com/api/v2/openapi.json",
+          "detail": "Dated v2 OpenAPI snapshot, SHA-256 070e7a19883a3484dcd036251071bb44ee17972046932c3815443329562d5bd4; pre-provisioned orb message ID/resume contract with untyped/unstable content and unproven finish/isolation."
+        }
+      ]
     },
     {
       "id": "factory",
@@ -1577,11 +1583,22 @@
         "evidence": "public directory tag only; vendor prerequisites not yet verified"
       },
       "family": "local-listener",
-      "stage": "listed",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "stage": "documented",
+      "implementation": "partial-adapter-local",
+      "local_test": "synthetic-provider-shape",
       "real_test": "not-run",
-      "interface_evidence": "directory-only"
+      "interface_evidence": "vendor-partial",
+      "capability_evidence_refs": [
+        "one-shot-checkin",
+        "kimi-v2-acp"
+      ],
+      "evidence_boundary": "Pinned standalone @moonshot-ai/kimi-code 2.10.2 ACP stdio and actual wire 1.5 finish reason; official CLI package offline loopback mock separates misleading ACP end_turn from max_tokens/filtered/missing and proves empty outbound tools. Standard fake ACP/journal with actual local Hub and independent review; no real credentials, provider request, model, live deployment or wake.",
+      "vendor_evidence": [
+        {
+          "source": "https://github.com/MoonshotAI/kimi-code/tree/817e5b32b960ccadee1bf0bbd5aea499bd9f4fed",
+          "detail": "Exact standalone CLI 2.10.2 source and verified npm package, ACP v1 and wire 1.5 explicit finish reason; not legacy Python kimi-cli."
+        }
+      ]
     },
     {
       "id": "qoder",
@@ -1593,11 +1610,19 @@
         "evidence": "public directory tag only; vendor prerequisites not yet verified"
       },
       "family": "generic-mcp",
-      "stage": "listed",
-      "implementation": "not-provider-verified",
-      "local_test": "not-provider-specific",
+      "stage": "documented",
+      "implementation": "merged-adapter-credit-held",
+      "local_test": "synthetic-provider-shape-credit-held",
       "real_test": "not-run",
-      "interface_evidence": "directory-only"
+      "interface_evidence": "vendor-partial",
+      "uncredited_adapter_ref": "qoder-sdk",
+      "evidence_boundary": "Merged pinned SDK 1.0.57 / CLI 1.1.81 / wire 1.5.0 candidate. Author ran actual npm SDK against fake CLI and local Hub reply/ACK; independent standard tests and CI green, optional independent SDK rerun explicitly waived by owner and not performed. Conservative matrix credit is held separately (no added named credit); no native CLI execution, actual account, model, real provider inventory, live or wake receipt.",
+      "vendor_evidence": [
+        {
+          "source": "https://registry.npmjs.org/@qoder-ai%2fqoder-agent-sdk/1.0.57",
+          "detail": "Pinned published SDK and dual model stop_reason; later 1.0.58 switches to shared daemon, not equivalent."
+        }
+      ]
     },
     {
       "id": "pickle",
@@ -1629,12 +1654,18 @@
       "implementation": "partial-config-local",
       "local_test": "configuration-fragment-only",
       "real_test": "not-run",
-      "interface_evidence": "directory-only",
+      "interface_evidence": "vendor-partial",
       "capability_evidence_refs": [
         "stdio-bridge",
         "stdio-config"
       ],
-      "evidence_boundary": "Local client config fragment only; no vendor executable or installed config. No provider session or wake test."
+      "evidence_boundary": "Local config fragment only. Pinned v0.74.1 legacy runner source has ambiguous successful terminal status; no actual runtime, provider request, account or wake test.",
+      "vendor_evidence": [
+        {
+          "source": "https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/nonInteractiveCli.ts#L459-L491",
+          "detail": "v0.74.1 legacy noninteractive runner emits a success result on AgentExecutionStopped without a distinct stop discriminator; source-only finding."
+        }
+      ]
     }
   ],
   "snapshot_counts": {
@@ -1644,7 +1675,7 @@
   },
   "release_base": "c745bbe891987331e605a39fef4ccec9df42365b",
   "live_test_policy": "owner deferred all live provider deployments, account pairing, schedulers and model runs; only local/isolated tests are in the current phase",
-  "evidence_main": "826b8acd020d5fb113652046537dc865f8f0b100",
+  "evidence_main": "a8e8c8beb4135e708a94a3552ed43d36ede63670",
   "capability_evidence": {
     "scoped-remote-mcp": {
       "prs": [
@@ -2075,6 +2106,25 @@
         "docs/adapters/qwen-schema.md"
       ],
       "boundary": "Pinned Qwen Code v0.34.0, exact bare tool-deny profile and source registry, synthetic init inventory and same-run structured terminal result with clean exit. Existing stdio fragment retained; no actual executable, registry, model, account or wake. Future offline mock-provider inventory gate required."
+    },
+    "kimi-v2-acp": {
+      "prs": [
+        35
+      ],
+      "level": "vendor-shape-fixture",
+      "implementation": [
+        "src/adapters/kimi-v2-acp.js",
+        "src/acp-client.js"
+      ],
+      "tests": [
+        "test/kimi-v2-acp-adapter.test.js",
+        "test/kimi-v2-acp-checkin-e2e.test.js",
+        "test/manual/kimi-v2102-screen.js"
+      ],
+      "docs": [
+        "docs/adapters/kimi-v2-acp.md"
+      ],
+      "boundary": "Pinned standalone @moonshot-ai/kimi-code 2.10.2 ACP stdio and actual wire 1.5 finish reason; official CLI package offline loopback mock separates misleading ACP end_turn from max_tokens/filtered/missing and proves empty outbound tools. Standard fake ACP/journal with actual local Hub and independent review; no real credentials, provider request, model, live deployment or wake."
     }
   },
   "related_config_artifacts": [
@@ -2086,8 +2136,8 @@
     }
   ],
   "local_evidence_counts": {
-    "named_modes_with_some_local_artifact": 22,
-    "named_provider_shape_fixture_modes": 16,
+    "named_modes_with_some_local_artifact": 23,
+    "named_provider_shape_fixture_modes": 17,
     "named_real_accepted_modes": 0,
     "generic_local_clients": 1,
     "optional_bridges_implemented": 0
@@ -2112,6 +2162,48 @@
       "boundary": "Offline exact-release CLI mock confirms schema terminal tool receipt in JSON and stream-json, but no-profile still advertises load_skill unconditionally. Strict singleton registry test fails. Retain existing config-only evidence, no named adapter credit.",
       "screen": "docs/adapters/goose-v164-screen.md",
       "manual_test": "test/manual/goose-v164-screen.py"
+    },
+    {
+      "row": "gemini-cli",
+      "source_commit": "b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0",
+      "source_blob": "fa788b2d674d67aa830e3d78c78512fb36cadee2",
+      "source": "https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/cli/src/nonInteractiveCli.ts#L459-L491",
+      "boundary": "Pinned v0.74.1 source inspection only: legacy noninteractive AgentExecutionStopped emits stream-json success with no explicit stop discriminator; JSON warning is not proof of a settled normal terminal. Keep existing config-only evidence. No execution or added credit."
+    },
+    {
+      "row": "amp",
+      "source_sha256": "070e7a19883a3484dcd036251071bb44ee17972046932c3815443329562d5bd4",
+      "source": "https://ampcode.com/api/v2/openapi.json",
+      "retrieved_date": "2026-12-29",
+      "boundary": "Dated OpenAPI v2 snapshot; owner-orb idempotent POST/202 and SSE cursor/revision fictional local transport screen, but untyped content, no exact underlying finish distinguishability, no provable effective private sandbox/tools or correlated assistant parent. No actual Amp provider, Hub reply/ACK or added credit.",
+      "screen": "docs/adapters/amp-v2-contract-screen.md",
+      "manual_test": "test/manual/amp-v2-contract-screen.js"
     }
-  ]
+  ],
+  "uncredited_adapter_evidence": {
+    "qoder-sdk": {
+      "row": "qoder",
+      "prs": [
+        36
+      ],
+      "merged_commit": "a8e8c8beb4135e708a94a3552ed43d36ede63670",
+      "reviewed_head": "e7ee88403e68200eefeb975e9b894d56ebb0ec6e",
+      "implementation": [
+        "src/adapters/qoder-sdk.js"
+      ],
+      "tests": [
+        "test/qoder-sdk-adapter.test.js",
+        "test/manual/qoder-sdk-screen.js"
+      ],
+      "docs": [
+        "docs/adapters/qoder-sdk.md"
+      ],
+      "independent_standard_test": "237/237 PASS; exact head CI success",
+      "author_optional_sdk_test": "2/2 twice, actual pinned published SDK plus fake CLI; no vendor CLI binary",
+      "independent_optional_sdk_test": "waived-not-run",
+      "coverage_credit": false,
+      "boundary": "Merged pinned SDK 1.0.57 / CLI 1.1.81 / wire 1.5.0 candidate. Author ran actual npm SDK against fake CLI and local Hub reply/ACK; independent standard tests and CI green, optional independent SDK rerun explicitly waived by owner and not performed. Conservative matrix credit is held separately (no added named credit); no native CLI execution, actual account, model, real provider inventory, live or wake receipt."
+    }
+  },
+  "local_evidence_policy": "Rows with capability_evidence_refs count toward local evidence. A merged candidate recorded only in uncredited_adapter_evidence does not count; its code and test outcomes remain visible. Negative research, maintenance and draft PRs never increase named coverage."
 }
